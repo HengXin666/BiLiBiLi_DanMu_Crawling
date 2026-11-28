@@ -1,7 +1,19 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import QRCode from "qrcode";
-import { BiliClient, BiliError, CookiePool, cookieHeader, xmlChunks, type Danmaku } from "@bdc/core";
+import {
+  BiliClient,
+  BiliError,
+  CookiePool,
+  cookieHeader,
+  tvNeedsRenew,
+  tvQrGenerate,
+  tvQrPoll,
+  tvRefresh,
+  xmlChunks,
+  type Danmaku,
+  type TvToken,
+} from "@bdc/core";
 import { DM_COLS, openDb } from "../../../server/src/store/db.ts";
 import { mask, summary } from "../gh.ts";
 import { OUT_DIR, decrypt, encrypt, saveState, updateJob, type Item, type State } from "./state.ts";
@@ -39,39 +51,69 @@ function qrText(url: string): string {
   return lines.join("\n");
 }
 
-/** 沿用加密保存的登录; 没有就在日志里打印二维码等待扫码 (3 次, 每次约 3 分钟) */
-export async function login(st: State, opts: { required: boolean }): Promise<string | null> {
-  if (st.cookieEnc) {
-    const c = decrypt(st.cookieEnc);
-    if (c) {
-      mask(c);
-      const nav = await makeClient(null)
-        .nav(cookieHeader(c))
-        .catch(() => null);
-      if (nav?.isLogin) {
-        console.log(`沿用已登录账号 ${nav.uname}`);
-        return c;
-      }
+/** 加密保存的登录: 快到期或已失效时用 TV 授权续期; 返回可用的 Cookie 或 null */
+export async function restoreLogin(st: State): Promise<string | null> {
+  let c = st.cookieEnc ? decrypt(st.cookieEnc) : null;
+  const tvRaw = st.tvEnc ? decrypt(st.tvEnc) : null;
+  let tv: TvToken | null = tvRaw ? JSON.parse(tvRaw) : null;
+  const client = makeClient(null);
+  const renew = async () => {
+    if (!tv) return false;
+    try {
+      const r = await tvRefresh(client.fetcher, tv);
+      tv = r.token;
+      c = r.cookie || c;
+      if (c) mask(c);
+      st.cookieEnc = c ? encrypt(c) : st.cookieEnc;
+      st.tvEnc = encrypt(JSON.stringify(tv));
+      saveState(st);
+      console.log(`登录已自动续期, 授权还有 ${Math.round((tv.expiresAt - Date.now() / 1000) / 86400)} 天`);
+      return true;
+    } catch (e) {
+      console.warn(`续期失败: ${(e as Error).message}`);
+      return false;
     }
+  };
+  if (tvNeedsRenew(tv ?? undefined)) await renew();
+  if (!c) return null;
+  mask(c);
+  let nav = await client.nav(cookieHeader(c)).catch(() => null);
+  if (!nav?.isLogin && (await renew())) nav = await client.nav(cookieHeader(c!)).catch(() => null);
+  if (!nav?.isLogin) return null;
+  console.log(`沿用已登录账号 ${nav.uname}`);
+  return c;
+}
+
+/** 二维码: 优先 TV 端 (可续期), 失败退回 Web 端 */
+async function newQr(client: BiliClient): Promise<{ url: string; key: string; tv: boolean }> {
+  try {
+    return { ...(await tvQrGenerate(client.fetcher)), tv: true };
+  } catch {
+    return { ...(await client.qrGenerate()), tv: false };
   }
+}
+
+/** 没有可用登录时打印二维码等待扫码 (必须登录时 3 次, 否则 1 次) */
+export async function login(st: State, opts: { required: boolean }): Promise<string | null> {
+  const restored = await restoreLogin(st);
+  if (restored) return restored;
   if (!opts.required && process.env.BDC_SKIP_LOGIN === "1") return null;
   const client = makeClient(null);
   const attempts = opts.required ? 3 : 1;
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    const q = await client.qrGenerate();
-    const qr = qrText(q.url);
+    const q = await newQr(client);
     console.log(
-      `\n::notice title=请扫码登录 B 站::打开 B 站 App 扫描日志里的二维码 (第 ${attempt}/${attempts} 次, 3 分钟内有效)`,
+      `\n::notice title=请扫码登录 B 站::打开 B 站 App 扫描二维码 (第 ${attempt}/${attempts} 次, 3 分钟内有效)`,
     );
     console.log(`\n${"=".repeat(20)} 用 B 站 App 扫码登录 (第 ${attempt}/${attempts} 次) ${"=".repeat(20)}\n`);
-    console.log(qr);
-    console.log(`二维码扫不出来时, 把这个链接用任意二维码工具生成后再扫: ${q.url}\n`);
+    console.log(qrText(q.url));
+    console.log(`\n「我的任务」页面也会显示这个二维码. 链接: ${q.url}\n`);
     const expiresAt = Date.now() + 175_000;
     await publishQr(st, q.url, expiresAt);
     let scanned = false;
     while (Date.now() < expiresAt) {
       await new Promise((r) => setTimeout(r, 2000));
-      const r = await client.qrPoll(q.key).catch(() => null);
+      const r = await (q.tv ? tvQrPoll(client.fetcher, q.key) : client.qrPoll(q.key)).catch(() => null);
       if (!r) continue;
       if (r.status === "scanned" && !scanned) (console.log("已扫码, 请在手机上确认…"), (scanned = true));
       if (r.status === "ok" && r.cookie) {
@@ -79,10 +121,11 @@ export async function login(st: State, opts: { required: boolean }): Promise<str
         for (const part of r.cookie.split(";")) mask(part.split("=")[1] ?? "");
         const nav = await client.nav(cookieHeader(r.cookie));
         st.cookieEnc = encrypt(r.cookie);
+        if ("token" in r && r.token) st.tvEnc = encrypt(JSON.stringify(r.token));
         st.account = nav.uname;
         saveState(st);
         await publishQr(st, undefined, undefined);
-        console.log(`登录成功: ${nav.uname ?? ""}${st.cookieEnc ? " (已加密保存, 之后的运行不用再扫码)" : ""}`);
+        console.log(`登录成功: ${nav.uname ?? ""}${st.cookieEnc ? " (已加密保存, 快到期时自动续期)" : ""}`);
         if (!st.cookieEnc)
           summary(
             "> 提示: 没有设置仓库 Secret `BDC_STATE_KEY`, 登录不会保存. 实时监听时 B 站只给未登录用户返回一小部分弹幕, 强烈建议设置.",
@@ -92,6 +135,7 @@ export async function login(st: State, opts: { required: boolean }): Promise<str
       if (r.status === "expired") break;
     }
   }
+  await publishQr(st, undefined, undefined);
   if (!opts.required) return (console.log("未登录, 继续以匿名方式监听 (只能拿到一部分实时弹幕)"), null);
   throw new BiliError("auth", "扫码超时 (3 次都没有完成). 重新运行一次即可.");
 }

@@ -14,4 +14,5 @@ export * from "./data/memstore.ts";
 export * from "./workflow.ts";
 export * from "./bili/md5.ts";
 export * from "./bili/wbi.ts";
+export * from "./bili/tv.ts";
 export * from "./crawl/planner.ts";

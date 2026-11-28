@@ -43,6 +43,8 @@ export interface State {
   title: string;
   items: Item[];
   cookieEnc?: string;
+  /** TV 授权 (JSON, 加密), 用来续期 */
+  tvEnc?: string;
   account?: string;
   profile?: GlobalProfile;
   createdAt: number;

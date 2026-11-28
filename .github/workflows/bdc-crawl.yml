@@ -82,4 +82,5 @@ jobs:
       - if: always()
         env:
           ARTIFACT_URL: ${{ steps.result.outputs.artifact-url }}
+          RUN_OUTCOME: ${{ steps.run.outcome }}
         run: node apps/action/dist/main.js finalize

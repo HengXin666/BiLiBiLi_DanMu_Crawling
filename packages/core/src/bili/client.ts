@@ -7,7 +7,13 @@ import { mixinKey, signWbi } from "./wbi.ts";
 
 export type FetchLike = (
   url: string,
-  init: { headers: Record<string, string>; signal?: AbortSignal; redirect?: RequestRedirect; method?: string },
+  init: {
+    headers: Record<string, string>;
+    signal?: AbortSignal;
+    redirect?: RequestRedirect;
+    method?: string;
+    body?: string;
+  },
 ) => Promise<Response>;
 
 export const UA =
@@ -35,6 +41,10 @@ interface ReqOpts {
 export class BiliClient {
   readonly pool: CookiePool;
   private f: FetchLike;
+  /** 原始 fetch (TV 登录 / 续期等不走凭证池的请求用) */
+  get fetcher(): FetchLike {
+    return this.f;
+  }
   constructor(private opts: ClientOptions) {
     this.pool = opts.pool;
     this.f = opts.fetch ?? ((u, i) => fetch(u, i));

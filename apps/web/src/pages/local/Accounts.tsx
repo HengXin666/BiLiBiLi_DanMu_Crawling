@@ -88,7 +88,10 @@ export default function Accounts() {
               <QrCode className="size-4" />
               扫码登录
             </CardTitle>
-            <CardDescription>不用再去 F12 复制 SESSDATA. 凭证只保存在你自己的服务器上.</CardDescription>
+            <CardDescription>
+              不用再去 F12 复制 SESSDATA. 用 TV 端授权登录, 快到期时自动续期, 不用反复扫码.
+              凭证只保存在你自己的服务器上.
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col items-center gap-4">
             <div className="relative grid size-[232px] place-items-center rounded-2xl border bg-muted/40">
@@ -231,8 +234,33 @@ export default function Accounts() {
                   {a.failures ? ` · 失败 ${a.failures}` : ""} · 校验于{" "}
                   {a.lastCheckAt ? fmtAgo(Math.floor(a.lastCheckAt / 1000)) : "—"}
                 </div>
+                <div className="mt-0.5 text-xs">
+                  {a.tvExpiresAt ? (
+                    <span className="text-success">
+                      授权还有 {Math.max(0, Math.round((a.tvExpiresAt - Date.now() / 1000) / 86400))} 天 · 不足 30
+                      天自动续期
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      不能自动续期 (手动 Cookie 或旧版登录), 重新扫码即可开启
+                    </span>
+                  )}
+                </div>
                 {a.lastError && <div className="mt-0.5 truncate text-xs text-destructive">{a.lastError}</div>}
               </div>
+              {a.tvExpiresAt && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    api(`/accounts/${a.id}/renew`, { body: {} })
+                      .then(() => toast.success("已续期"))
+                      .catch((e) => toast.error(e.message))
+                  }
+                >
+                  续期
+                </Button>
+              )}
               <Button
                 size="icon-sm"
                 variant="ghost"

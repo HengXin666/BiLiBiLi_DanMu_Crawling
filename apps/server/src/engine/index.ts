@@ -6,6 +6,7 @@ import {
   emptyProfile,
   spread,
   type Account,
+  type TvToken,
   type HistoryState,
   type MonitorState,
   type Resolved,
@@ -125,8 +126,11 @@ export class Engine {
       anonInterval: [0.8, 1.6],
       onAccountChange: (a) => {
         this.saveAccount(a);
-        this.log(null, "warn", `账号 ${a.uname ?? a.id} 登录已失效, 已停用`);
         hub.emitEvent({ type: "accounts" });
+        // 有 TV 授权的先尝试续期, 不行再停用
+        void this.renewAccount(a.id).then(
+          (ok) => !ok && this.log(null, "warn", `账号 ${a.uname ?? a.id} 登录已失效, 已停用`),
+        );
       },
     });
     this.pool.setAccounts(this.loadAccounts());
@@ -177,8 +181,11 @@ export class Engine {
   saveAccount(a: Account) {
     return accounts.saveAccount(this, a);
   }
-  addAccount(cookie: string): Promise<Account> {
-    return accounts.addAccount(this, cookie);
+  addAccount(cookie: string, tv?: TvToken): Promise<Account> {
+    return accounts.addAccount(this, cookie, tv);
+  }
+  renewAccount(id: string, force = false) {
+    return accounts.renewAccount(this, id, force);
   }
   checkAccount(id: string) {
     return accounts.checkAccount(this, id);
@@ -412,6 +419,9 @@ export class Engine {
     setInterval(() => this.tick(), 1000).unref();
     setInterval(() => this.recomputeLoad(), 60_000).unref();
     setInterval(() => this.pruneLogs(), 3600_000).unref();
+    // TV 授权: 启动后和之后每 12 小时检查一次, 剩余不足 30 天就续期
+    setTimeout(() => void accounts.renewAll(this), 30_000).unref();
+    setInterval(() => void accounts.renewAll(this), 12 * 3600_000).unref();
     setTimeout(() => void backfillAll(this).catch((e) => this.log(null, "warn", `旧数据回填失败: ${e}`)), 5000).unref();
   }
 

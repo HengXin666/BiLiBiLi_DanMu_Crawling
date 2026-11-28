@@ -61,6 +61,7 @@ export interface LogLine {
 }
 export interface AccountView {
   id: string;
+  tvExpiresAt: number | null;
   uname: string | null;
   mid: number | null;
   face: string | null;

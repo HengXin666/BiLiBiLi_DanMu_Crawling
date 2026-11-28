@@ -65,6 +65,8 @@ export function openDb(path: string): DatabaseSync {
   if (!cols.has("rt_hits")) db.exec("ALTER TABLE danmaku ADD COLUMN rt_hits INTEGER NOT NULL DEFAULT 0");
   if (!cols.has("missing_cause")) db.exec("ALTER TABLE danmaku ADD COLUMN missing_cause INTEGER");
   if (!cols.has("rt_lp")) db.exec("ALTER TABLE danmaku ADD COLUMN rt_lp REAL NOT NULL DEFAULT 0");
+  const acols = new Set((db.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((c) => c.name));
+  if (!acols.has("tv")) db.exec("ALTER TABLE accounts ADD COLUMN tv TEXT");
   return db;
 }
 

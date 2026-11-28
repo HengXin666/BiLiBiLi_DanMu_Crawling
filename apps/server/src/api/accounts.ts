@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { BiliError, maskCookie } from "@bdc/core";
+import { BiliError, maskCookie, tvQrGenerate, tvQrPoll, type TvToken } from "@bdc/core";
 import type { Engine } from "../engine/index.ts";
 import { Resolver } from "@bdc/core";
 
@@ -20,6 +20,7 @@ export function registerAccounts(api: Hono, engine: Engine) {
       failures: a.runtime.failures,
       coolingUntil: a.runtime.cooldownUntil > Date.now() ? a.runtime.cooldownUntil : null,
       lastError: a.runtime.lastError ?? null,
+      tvExpiresAt: a.tv?.expiresAt ?? null,
     }));
   api.get("/accounts", (c) => c.json(accView()));
   api.post("/accounts", async (c) => {
@@ -37,21 +38,33 @@ export function registerAccounts(api: Hono, engine: Engine) {
     return c.json(accView());
   });
 
-  const qrSessions = new Map<string, { createdAt: number; done?: boolean }>();
+  // 默认 TV 端扫码 (同时拿到可续期的授权), 失败时退回 Web 扫码
+  const qrSessions = new Map<string, { createdAt: number; done?: boolean; tv: boolean }>();
   api.post("/accounts/qr", async (c) => {
-    const q = await engine.client.qrGenerate();
-    qrSessions.set(q.key, { createdAt: Date.now() });
-    return c.json(q);
+    try {
+      const q = await tvQrGenerate(engine.client.fetcher);
+      qrSessions.set(q.key, { createdAt: Date.now(), tv: true });
+      return c.json({ ...q, renewable: true });
+    } catch {
+      const q = await engine.client.qrGenerate();
+      qrSessions.set(q.key, { createdAt: Date.now(), tv: false });
+      return c.json({ ...q, renewable: false });
+    }
+  });
+  api.post("/accounts/:id/renew", async (c) => {
+    const ok = await engine.renewAccount(c.req.param("id"), true);
+    if (!ok) throw new BiliError("auth", "续期失败: 这个账号没有 TV 授权或授权已失效, 请重新扫码");
+    return c.json(accView());
   });
   api.get("/accounts/qr/:key", async (c) => {
     const key = c.req.param("key");
     const s = qrSessions.get(key);
     if (!s) return c.json({ status: "expired", message: "二维码不存在" });
     if (s.done) return c.json({ status: "ok", message: "已登录" });
-    const r = await engine.client.qrPoll(key);
+    const r = s.tv ? await tvQrPoll(engine.client.fetcher, key) : await engine.client.qrPoll(key);
     if (r.status === "ok" && r.cookie) {
       s.done = true;
-      const acc = await engine.addAccount(r.cookie);
+      const acc = await engine.addAccount(r.cookie, "token" in r ? (r.token as TvToken | undefined) : undefined);
       return c.json({ status: "ok", message: `已登录: ${acc.uname}`, account: { uname: acc.uname, face: acc.face } });
     }
     if (r.status === "expired") qrSessions.delete(key);

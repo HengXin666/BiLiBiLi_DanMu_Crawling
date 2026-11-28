@@ -9,6 +9,10 @@ import { STATE_DIR, gh, loadState, runId, runUrl, saveState, updateJob } from ".
 export async function finalize() {
   const st = loadState();
   if (!st) return;
+  // 运行被取消 / 超时时 run 步骤没能写结果
+  const outcome = process.env.RUN_OUTCOME;
+  if (outcome && outcome !== "success" && ["running", "login"].includes(st.status))
+    ((st.status = "failed"), (st.message = outcome === "cancelled" ? "运行被取消" : "运行中断"));
   const db = openDb(join(STATE_DIR, "bdc.sqlite"));
   const resultUrl = process.env.ARTIFACT_URL || undefined;
   const md = renderSummary(st, db, { resultUrl, runUrl });

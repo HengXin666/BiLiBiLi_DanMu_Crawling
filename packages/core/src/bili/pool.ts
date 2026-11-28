@@ -12,6 +12,8 @@ export interface Account {
   status: "ok" | "invalid" | "unknown";
   addedAt: number;
   lastCheckAt?: number;
+  /** TV 登录得到的授权, 用来续期 Cookie */
+  tv?: import("./tv.ts").TvToken;
 }
 
 export interface AccountRuntime {

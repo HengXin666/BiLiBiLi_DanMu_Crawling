@@ -2,8 +2,8 @@ import { join } from "node:path";
 import { emptyModel, emptyProfile, learn, nowSec, planInterval, runRealtimeRound } from "@bdc/core";
 import { SqliteStore, openDb } from "../../../server/src/store/db.ts";
 import { setOutput, summary } from "../gh.ts";
-import { makeClient, pack } from "../shared/session.ts";
-import { STATE_DIR, decrypt, loadState, saveState } from "../shared/state.ts";
+import { makeClient, pack, restoreLogin } from "../shared/session.ts";
+import { STATE_DIR, loadState, saveState } from "../shared/state.ts";
 
 /** 定时监听: 对一个任务 "听" 几分钟, 智能间隔决定每个分P 什么时候再来 */
 export async function monitor() {
@@ -11,7 +11,7 @@ export async function monitor() {
   if (!st || st.status !== "monitoring") return setOutput("has_results", "false");
   const db = openDb(join(STATE_DIR, "bdc.sqlite"));
   const store = new SqliteStore(db);
-  const cookie = st.cookieEnc ? decrypt(st.cookieEnc) : null;
+  const cookie = await restoreLogin(st);
   if (!cookie) summary("> 没有可用的登录 (未设置 `BDC_STATE_KEY` 或已失效), 实时池只能拿到一小部分弹幕.");
   const client = makeClient(cookie);
   const end = Date.now() + Number(process.env.BDC_LISTEN_MIN ?? 8) * 60_000;

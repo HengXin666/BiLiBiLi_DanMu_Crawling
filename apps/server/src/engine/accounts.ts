@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BiliError, type Account } from "@bdc/core";
+import { BiliError, tvNeedsRenew, tvRefresh, type Account, type TvToken } from "@bdc/core";
 import { hub } from "../events.ts";
 
 import type { Engine } from "./index.ts";
@@ -15,15 +15,16 @@ export function loadAccounts(e: Engine): Account[] {
     status: r.status,
     addedAt: r.added_at,
     lastCheckAt: r.last_check_at ?? undefined,
+    tv: r.tv ? JSON.parse(r.tv) : undefined,
   }));
 }
 
 export function saveAccount(e: Engine, a: Account) {
   e.db
     .prepare(
-      `INSERT INTO accounts(id,cookie,uname,mid,face,vip,status,added_at,last_check_at) VALUES(?,?,?,?,?,?,?,?,?)
+      `INSERT INTO accounts(id,cookie,uname,mid,face,vip,status,added_at,last_check_at,tv) VALUES(?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET cookie=excluded.cookie, uname=excluded.uname, mid=excluded.mid, face=excluded.face, vip=excluded.vip,
-    status=excluded.status, last_check_at=excluded.last_check_at`,
+    status=excluded.status, last_check_at=excluded.last_check_at, tv=COALESCE(excluded.tv, accounts.tv)`,
     )
     .run(
       a.id,
@@ -35,10 +36,11 @@ export function saveAccount(e: Engine, a: Account) {
       a.status,
       a.addedAt,
       a.lastCheckAt ?? null,
+      a.tv ? JSON.stringify(a.tv) : null,
     );
 }
 
-export async function addAccount(e: Engine, cookie: string): Promise<Account> {
+export async function addAccount(e: Engine, cookie: string, tv?: TvToken): Promise<Account> {
   const { cookieHeader } = await import("@bdc/core");
   const info = await e.client.nav(cookieHeader(cookie));
   if (!info.isLogin) throw new BiliError("auth", "这个凭证没有登录 (可能已过期)");
@@ -53,6 +55,7 @@ export async function addAccount(e: Engine, cookie: string): Promise<Account> {
     status: "ok",
     addedAt: existing?.addedAt ?? Date.now(),
     lastCheckAt: Date.now(),
+    tv: tv ?? existing?.tv,
   };
   e.saveAccount(acc);
   e.pool.setAccounts(e.loadAccounts());
@@ -87,4 +90,27 @@ export function removeAccount(e: Engine, id: string) {
   e.db.prepare("DELETE FROM accounts WHERE id=?").run(id);
   e.pool.setAccounts(e.loadAccounts());
   hub.emitEvent({ type: "accounts" });
+}
+
+/** 用 TV 授权续期: 换一套新的 Cookie 和 refresh_token. force=false 时只在快到期或已失效时续期 */
+export async function renewAccount(e: Engine, id: string, force = false): Promise<boolean> {
+  const a = e.loadAccounts().find((x) => x.id === id);
+  if (!a?.tv || (!force && a.status !== "invalid" && !tvNeedsRenew(a.tv))) return false;
+  try {
+    const r = await tvRefresh(e.client.fetcher, a.tv);
+    const next: Account = { ...a, cookie: r.cookie || a.cookie, tv: r.token, status: "ok", lastCheckAt: Date.now() };
+    e.saveAccount(next);
+    e.pool.setAccounts(e.loadAccounts());
+    hub.emitEvent({ type: "accounts" });
+    const days = Math.round((r.token.expiresAt - Date.now() / 1000) / 86400);
+    e.log(null, "info", `账号 ${a.uname ?? a.id} 已自动续期, 授权还有 ${days} 天`);
+    return true;
+  } catch (err) {
+    e.log(null, "warn", `账号 ${a.uname ?? a.id} 续期失败: ${(err as Error).message}. 需要重新扫码`);
+    return false;
+  }
+}
+
+export async function renewAll(e: Engine) {
+  for (const a of e.loadAccounts()) if (a.tv) await renewAccount(e, a.id);
 }
