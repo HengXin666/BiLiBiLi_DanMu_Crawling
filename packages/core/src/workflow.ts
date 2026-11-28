@@ -82,6 +82,9 @@ export interface JobEntry {
   lastRun?: number;
   /** 下一轮监听时间 (unix 秒) */
   nextAt?: number;
+  /** 等待扫码时的二维码内容 (前端直接画出来) */
+  qr?: string;
+  qrExpiresAt?: number;
   items: number;
   danmaku: number;
   deleted: number;

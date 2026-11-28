@@ -4,7 +4,7 @@ import QRCode from "qrcode";
 import { BiliClient, BiliError, CookiePool, cookieHeader, xmlChunks, type Danmaku } from "@bdc/core";
 import { DM_COLS, openDb } from "../../../server/src/store/db.ts";
 import { mask, summary } from "../gh.ts";
-import { OUT_DIR, decrypt, encrypt, saveState, type Item, type State } from "./state.ts";
+import { OUT_DIR, decrypt, encrypt, saveState, updateJob, type Item, type State } from "./state.ts";
 
 export type DB = ReturnType<typeof openDb>;
 
@@ -14,7 +14,29 @@ export function makeClient(cookie: string | null) {
     anonInterval: [1, 2],
   });
   if (cookie) pool.setAccounts([{ id: "runner", cookie, status: "ok", addedAt: Date.now() }]);
-  return new BiliClient({ pool });
+  return new BiliClient({
+    pool,
+    onRequest: (i) => !i.ok && console.log(`  ! 请求失败 ${new URL(i.url).pathname}: ${i.error ?? ""}`),
+  });
+}
+
+/** 日志区是深色背景: 用 "亮块 = 白色模块" 画二维码 (两行合一), 手机扫起来是正常的黑码白底 */
+function qrText(url: string): string {
+  const q = QRCode.create(url, { errorCorrectionLevel: "L" });
+  const n = q.modules.size;
+  const pad = 2;
+  const dark = (x: number, y: number) => x >= 0 && y >= 0 && x < n && y < n && !!q.modules.get(y, x);
+  const lines: string[] = [];
+  for (let y = -pad; y < n + pad; y += 2) {
+    let row = "";
+    for (let x = -pad; x < n + pad; x++) {
+      const top = !dark(x, y);
+      const bottom = !dark(x, y + 1);
+      row += top && bottom ? "█" : top ? "▀" : bottom ? "▄" : " ";
+    }
+    lines.push(row);
+  }
+  return lines.join("\n");
 }
 
 /** 沿用加密保存的登录; 没有就在日志里打印二维码等待扫码 (3 次, 每次约 3 分钟) */
@@ -37,7 +59,7 @@ export async function login(st: State, opts: { required: boolean }): Promise<str
   const attempts = opts.required ? 3 : 1;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const q = await client.qrGenerate();
-    const qr = await QRCode.toString(q.url, { type: "terminal", small: true, errorCorrectionLevel: "L" });
+    const qr = qrText(q.url);
     console.log(
       `\n::notice title=请扫码登录 B 站::打开 B 站 App 扫描日志里的二维码 (第 ${attempt}/${attempts} 次, 3 分钟内有效)`,
     );
@@ -45,6 +67,7 @@ export async function login(st: State, opts: { required: boolean }): Promise<str
     console.log(qr);
     console.log(`二维码扫不出来时, 把这个链接用任意二维码工具生成后再扫: ${q.url}\n`);
     const expiresAt = Date.now() + 175_000;
+    await publishQr(st, q.url, expiresAt);
     let scanned = false;
     while (Date.now() < expiresAt) {
       await new Promise((r) => setTimeout(r, 2000));
@@ -58,6 +81,7 @@ export async function login(st: State, opts: { required: boolean }): Promise<str
         st.cookieEnc = encrypt(r.cookie);
         st.account = nav.uname;
         saveState(st);
+        await publishQr(st, undefined, undefined);
         console.log(`登录成功: ${nav.uname ?? ""}${st.cookieEnc ? " (已加密保存, 之后的运行不用再扫码)" : ""}`);
         if (!st.cookieEnc)
           summary(
@@ -122,4 +146,24 @@ export function pack(st: State, db: DB): boolean {
   );
   st.lastResultAt = Date.now();
   return true;
+}
+
+/** 把二维码写进 jobs.json, "我的任务" 页面会直接画出来 */
+async function publishQr(st: State, qr: string | undefined, qrExpiresAt: number | undefined) {
+  await updateJob(st.id, (old) => ({
+    id: st.id,
+    title: st.title,
+    mode: st.request.mode,
+    status: qr ? "login" : "running",
+    message: qr ? "等待扫码登录" : undefined,
+    qr,
+    qrExpiresAt,
+    lastRun: Number(process.env.GITHUB_RUN_ID ?? 0) || old?.lastRun,
+    stateRun: old?.stateRun,
+    items: old?.items ?? 0,
+    danmaku: old?.danmaku ?? 0,
+    deleted: old?.deleted ?? 0,
+    createdAt: old?.createdAt ?? st.createdAt,
+    updatedAt: Date.now(),
+  })).catch((e) => console.warn(`写入二维码状态失败: ${(e as Error).message}`));
 }

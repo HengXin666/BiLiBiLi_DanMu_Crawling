@@ -218,7 +218,7 @@ export default function Submit() {
             n={4}
             icon={QrCode}
             title="扫码登录"
-            desc="点进刚开始的运行, 展开「运行」步骤, 日志里有二维码, 用 B 站 App 扫一下 (3 分钟内有效)."
+            desc="「我的任务」页面会自动显示二维码 (运行日志里也有一份), 用 B 站 App 扫一下, 3 分钟内有效."
           />
           <Button variant="ghost" className="w-full" onClick={() => go("track")}>
             查看我的任务 <ArrowRight className="size-4" />

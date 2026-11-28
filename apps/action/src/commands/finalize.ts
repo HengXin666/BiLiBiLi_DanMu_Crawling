@@ -21,6 +21,7 @@ export async function finalize() {
     mode: st.request.mode,
     status: st.status,
     message: st.message,
+    qr: undefined,
     stateRun: runId || old?.stateRun,
     lastRun: runId || old?.lastRun,
     nextAt: Number.isFinite(nextAt) ? nextAt : undefined,

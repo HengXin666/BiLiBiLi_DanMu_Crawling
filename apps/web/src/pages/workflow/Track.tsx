@@ -15,7 +15,7 @@ import {
 } from "../../ui.ts";
 import { decodeContent, ghGet, isRepo, saveRepo, savedRepo, type GhRun } from "../../lib/github.ts";
 import { fmtAgo, fmtNum } from "../../lib/format.ts";
-import { Empty, Stat } from "../../components/bits.tsx";
+import { Empty, QrImage, Stat } from "../../components/bits.tsx";
 
 const TONE: Record<string, "success" | "warning" | "destructive" | "info"> = {
   done: "success",
@@ -67,11 +67,15 @@ export default function Track() {
     [repo],
   );
 
+  // 有任务在等扫码时每 4 秒刷新 (ETag 304 不计额度), 否则每分钟
+  const waitingQr = (jobs ?? []).some((j) => j.status === "login" && j.qr);
   useEffect(() => {
     void load(true);
-    const h = setInterval(() => document.visibilityState === "visible" && void load(), 60_000);
-    return () => clearInterval(h);
   }, [load]);
+  useEffect(() => {
+    const h = setInterval(() => document.visibilityState === "visible" && void load(), waitingQr ? 4000 : 60_000);
+    return () => clearInterval(h);
+  }, [load, waitingQr]);
 
   const urls = ok ? forkUrls(repo.trim()) : null;
   const stop = async (j: JobEntry) => {
@@ -147,6 +151,19 @@ export default function Track() {
                       {j.message ? ` · ${j.message}` : ""}
                     </div>
                   </div>
+                  {j.status === "login" && j.qr && (j.qrExpiresAt ?? 0) > Date.now() && (
+                    <div className="flex w-full items-center gap-4 rounded-xl border bg-white p-3 text-black">
+                      <QrImage text={j.qr} size={160} />
+                      <div className="text-sm">
+                        <div className="font-medium">用 B 站 App 扫码登录</div>
+                        <div className="mt-1 text-xs text-neutral-600">
+                          二维码由你仓库里的这次运行生成, 约{" "}
+                          {Math.max(0, Math.round(((j.qrExpiresAt ?? 0) - Date.now()) / 1000))} 秒后过期.
+                          运行日志的「运行」步骤里也有同一个二维码.
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   {j.lastRun && (
                     <Button size="sm" variant="outline" asChild>
                       <a href={`${urls!.repo}/actions/runs/${j.lastRun}`} target="_blank" rel="noreferrer">
