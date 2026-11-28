@@ -5,6 +5,8 @@ import type { Engine } from "./engine.ts";
 import { hub, type ServerEvent } from "./events.ts";
 import { DM_COLS, bigrams, type DmRow } from "./db.ts";
 import { importLegacy } from "./legacy.ts";
+import { backfillAll, linkTask } from "./backfill.ts";
+import { Resolver, type SubTarget } from "@bdc/core";
 
 const VERSION = "3.0.0-alpha.1";
 
@@ -62,7 +64,7 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
     const b = await c.req.json();
     const p: any = {};
     if (Array.isArray(b.interval)) p.interval = [Math.max(0.5, +b.interval[0]), Math.max(+b.interval[0], +b.interval[1])];
-    for (const k of ["monitorInterval", "monitorMin", "monitorMax", "maxConcurrent"]) if (b[k] !== undefined) p[k] = Math.max(1, +b[k]);
+    for (const k of ["monitorInterval", "monitorMin", "monitorMax", "maxConcurrent", "requestBudget", "monitorTarget", "subInterval"]) if (b[k] !== undefined) p[k] = Math.max(1, +b[k]);
     engine.updateSettings(p);
     return c.json(engine.settings);
   });
@@ -136,7 +138,14 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
       title: String(b.title ?? "未命名"), kind: b.kind, sourceUrl: b.sourceUrl, cover: b.cover, items: b.items,
       range: b.range, history: b.history !== false, monitor: !!b.monitor, monitorInterval: b.monitorInterval,
     });
-    return c.json({ ids });
+    // 跟踪新增: 合集/收藏夹/UP 主出新视频, 或视频补发新分P 时自动加入同一分组
+    let sub = null;
+    if (b.subscribe && b.track) {
+      const gid = (engine.db.prepare("SELECT group_id FROM tasks WHERE id=?").get(ids[0]) as any)?.group_id;
+      sub = engine.subs.create({ target: b.subscribe, title: String(b.title ?? "订阅"), cover: b.cover, groupId: gid, items: b.allItems ?? b.items,
+        opts: { history: b.history !== false, monitor: !!b.monitor, range: b.range }, account: b.account });
+    }
+    return c.json({ ids, sub });
   });
   api.post("/tasks/batch", async (c) => {
     const { ids, action, purge } = await c.req.json();
@@ -283,6 +292,39 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
       FROM danmaku d WHERE d.missing_kind=1 ORDER BY d.missing_since DESC LIMIT ?`).all(limit);
     return c.json(rows);
   });
+
+  // ---- 全部暂停 / 恢复 ----
+  api.post("/control/pause", (c) => c.json({ ok: true, paused: engine.pauseAll() }));
+  api.post("/control/resume", (c) => { engine.resumeAll(); return c.json({ ok: true }); });
+
+  // ---- 订阅 (UP 主 / 合集 / 系列 / 收藏夹 / 番剧 / 新分P) ----
+  api.get("/subs", (c) => c.json(engine.subs.list()));
+  api.post("/subs", async (c) => {
+    const b = await c.req.json();
+    const opts = { history: b.history !== false, monitor: !!b.monitor, onlyNew: !!b.onlyNew, range: b.range };
+    const out = [];
+    for (const t of (b.targets ?? []) as (SubTarget & { title?: string; cover?: string })[]) {
+      const title = t.title ?? (t.type === "up" ? `UP 主「${(t as any).name ?? t.mid}」` : "订阅");
+      out.push(engine.subs.create({ target: t, title, cover: t.cover, opts, interval: b.interval, account: b.account }));
+    }
+    // 立即扫描: 排在接下来几分钟内打散, 不一起发
+    for (const [i, s] of out.entries()) if (b.scanNow !== false) engine.db.prepare("UPDATE subscriptions SET next_scan_at=? WHERE id=?").run(Math.floor(Date.now() / 1000) + 5 + i * 20, s.id);
+    return c.json(out);
+  });
+  api.patch("/subs/:id", async (c) => { engine.subs.update(c.req.param("id"), await c.req.json()); return c.json({ ok: true }); });
+  api.delete("/subs/:id", (c) => { engine.subs.remove(c.req.param("id")); return c.json({ ok: true }); });
+  api.post("/subs/:id/scan", (c) => { engine.subs.scanNow(c.req.param("id")); return c.json({ ok: true }); });
+
+  /** 某个账号关注的 UP 主 */
+  api.get("/accounts/:id/followings", async (c) => {
+    const a = engine.pool.list().find((x) => x.id === c.req.param("id"));
+    if (!a?.mid) throw new BiliError("auth", "账号未校验, 请先在账号页点刷新");
+    return c.json(await new Resolver(engine.client, undefined, { account: a.id }).followings(a.mid, Number(c.req.query("pn") ?? 1)));
+  });
+
+  // ---- 回填 / 关联 ----
+  api.post("/backfill", async (c) => { engine.setSetting("backfillTried", {}); return c.json(await backfillAll(engine)); });
+  api.post("/tasks/:id/link", async (c) => { const { input } = await c.req.json(); return c.json(await linkTask(engine, c.req.param("id"), String(input ?? ""))); });
 
   // ---- 旧版数据导入 ----
   api.post("/import/legacy", async (c) => {

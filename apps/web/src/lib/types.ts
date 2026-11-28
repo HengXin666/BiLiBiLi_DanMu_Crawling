@@ -11,6 +11,7 @@ export interface Stats {
   total: number; advanced: number; deleted: number; cids: number; tasks: number; historyRunning: number; queued: number;
   monitoring: number; historyDone: number; requestsPerMin: number[]; errorsPerMin: number[]; avgMs: number;
   totalRequests: number; lastMinute: number; addedToday: number;
+  paused: { at: number; history: number } | null; projectedPerHour: number; requestBudget: number; loadFactor: number; subscriptions: number; profile: number[];
   accounts: { id: string; uname?: string; status: string; cooling: boolean; requests: number }[];
 }
 export interface LogLine { id: number; ts: number; level: string; msg: string; taskId?: string | null; title?: string | null }
@@ -39,3 +40,11 @@ export interface DmRow {
 
 export interface Group { id: string; title: string; kind: string | null; sourceUrl: string | null; cover: string | null; createdAt: number }
 export interface RequestSeries { accounts: string[]; rows: Record<string, number | string>[] }
+
+import type { SubTarget } from "@bdc/core";
+export interface SubView {
+  id: string; target: SubTarget; title: string; cover: string | null; groupId: string | null;
+  opts: { history: boolean; monitor: boolean; onlyNew?: boolean }; interval: number; enabled: boolean; account: string | null;
+  nextScanAt: number; lastScanAt: number | null; lastAdded: number; totalAdded: number; scans: number; error: string | null;
+  knownVideos: number; knownParts: number; createdAt: number; scanning: boolean;
+}

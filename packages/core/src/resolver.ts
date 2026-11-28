@@ -1,6 +1,6 @@
 import type { BiliClient } from "./client.ts";
 import { BiliError } from "./errors.ts";
-import type { Resolved, ResolvedGroup, VideoItem } from "./types.ts";
+import type { Resolved, ResolvedGroup, VideoItem, SubTarget } from "./types.ts";
 
 export type Target =
   | { type: "short"; url: string }
@@ -10,7 +10,8 @@ export type Target =
   | { type: "series"; mid: number; sid: number }
   | { type: "bangumi"; ep?: number; ss?: number; md?: number }
   | { type: "cheese"; ep?: number; ss?: number }
-  | { type: "cid"; cid: number };
+  | { type: "cid"; cid: number }
+  | { type: "up"; mid: number };
 
 /** 把一段输入 (链接 / 号码) 识别成解析目标. 识别不了返回 null. */
 export function parseTarget(input: string): Target | null {
@@ -25,6 +26,8 @@ export function parseTarget(input: string): Target | null {
   if ((m = s.match(/collectiondetail\?sid=(\d+)/)) && mid) return { type: "season", mid: +mid, sid: +m[1] };
   if ((m = s.match(/seriesdetail\?sid=(\d+)/)) && mid) return { type: "series", mid: +mid, sid: +m[1] };
   if ((m = s.match(/cheese\/play\/(ep|ss)(\d+)/))) return m[1] === "ep" ? { type: "cheese", ep: +m[2] } : { type: "cheese", ss: +m[2] };
+  if (mid && /space\.bilibili\.com\/\d+\/?(?:$|[?#]|video|upload|dynamic|search)/.test(s)) return { type: "up", mid: +mid };
+  if ((m = s.match(/^(?:uid|mid|up)[:：=\s]*(\d+)$/i))) return { type: "up", mid: +m[1] };
   if ((m = s.match(/(?:^|[/\s])(ep|ss|md)(\d+)/i))) {
     const k = m[1].toLowerCase(), v = +m[2];
     return k === "ep" ? { type: "bangumi", ep: v } : k === "ss" ? { type: "bangumi", ss: v } : { type: "bangumi", md: v };
@@ -97,6 +100,7 @@ export class Resolver {
       case "series": return this.series(t.mid, t.sid, input);
       case "bangumi": return this.bangumi(t, input);
       case "cheese": return this.cheese(t, input);
+      case "up": return this.up(t.mid, input);
       case "cid": return { kind: "cid", title: `cid ${t.cid}`, sourceUrl: input, groups: [{ key: "cid", title: "直接输入的 cid", items: [{ cid: t.cid, title: `cid ${t.cid}` }] }] };
     }
   }
@@ -118,7 +122,7 @@ export class Resolver {
     }
     const pages: VideoItem[] = (d.pages ?? []).map((p: any) => ({
       cid: p.cid, page: p.page, title: d.pages.length > 1 ? `P${p.page} ${p.part}` : d.title,
-      duration: p.duration, bvid: d.bvid, aid: d.aid, videoTitle: d.title, cover: d.pic,
+      duration: p.duration, bvid: d.bvid, aid: d.aid, videoTitle: d.title, cover: d.pic, pubdate: d.pubdate, ownerMid: d.owner?.mid, ownerName: d.owner?.name,
     }));
     const groups: ResolvedGroup[] = [{ key: `video:${d.bvid}`, title: pages.length > 1 ? `分P (${pages.length})` : "本视频", items: pages }];
     this.emit(`视频「${d.title}」`, pages);
@@ -131,7 +135,7 @@ export class Resolver {
         hints.push(`该视频属于合集「${season.title}」, 共 ${items.length} 个分P, 可以一并勾选`);
       }
     }
-    return { kind: "video", title: d.title, cover: d.pic, sourceUrl, groups, hints };
+    return { kind: "video", title: d.title, cover: d.pic, sourceUrl, groups, hints, subscribe: { type: "video", bvid: d.bvid } };
   }
 
   private seasonItems(season: any): VideoItem[] {
@@ -143,7 +147,7 @@ export class Resolver {
           items.push({
             cid: p.cid, page: p.page ?? 1, bvid: ep.bvid, aid: ep.aid, cover: ep.arc?.pic,
             title: pages.length > 1 ? `P${p.page} ${p.part}` : ep.title,
-            duration: p.duration ?? ep.arc?.duration, videoTitle: ep.title,
+            duration: p.duration ?? ep.arc?.duration, videoTitle: ep.title, pubdate: ep.arc?.pubdate,
           });
         }
       }
@@ -152,11 +156,11 @@ export class Resolver {
   }
 
   /** 稿件列表 (bvid + 分P数) -> 逐个展开分P */
-  private async expand(list: { bvid: string; aid?: number; title: string; page?: number; firstCid?: number; duration?: number; cover?: string }[]): Promise<VideoItem[]> {
+  async expand(list: { bvid: string; aid?: number; title: string; page?: number; firstCid?: number; duration?: number; cover?: string; pubdate?: number }[]): Promise<VideoItem[]> {
     const out: VideoItem[] = [];
     for (const v of list) {
       if ((v.page ?? 1) <= 1 && v.firstCid) {
-        const it = { cid: v.firstCid, page: 1, bvid: v.bvid, aid: v.aid, title: v.title, duration: v.duration, videoTitle: v.title, cover: v.cover };
+        const it = { cid: v.firstCid, page: 1, bvid: v.bvid, aid: v.aid, title: v.title, duration: v.duration, videoTitle: v.title, cover: v.cover, pubdate: v.pubdate };
         out.push(it);
         this.emit(`「${v.title}」`, [it]);
         continue;
@@ -164,7 +168,7 @@ export class Resolver {
       try {
         this.emit(`展开多P「${v.title}」`);
         const ps = await this.pagelist(v.bvid);
-        const add = ps.map((p) => ({ ...p, aid: v.aid, videoTitle: v.title, cover: v.cover, title: ps.length > 1 ? `P${p.page} ${p.title}` : v.title }));
+        const add = ps.map((p) => ({ ...p, aid: v.aid, videoTitle: v.title, cover: v.cover, pubdate: v.pubdate, title: ps.length > 1 ? `P${p.page} ${p.title}` : v.title }));
         out.push(...add);
         this.emit(`「${v.title}」${ps.length} 个分P`, add);
       } catch (e) {
@@ -184,7 +188,7 @@ export class Resolver {
       if (pn === 1) { title = d.info?.title ?? title; cover = d.info?.cover; upper = d.info?.upper?.name ?? ""; }
       for (const m of d.medias ?? []) {
         if (m.type !== 2 || m.attr === 9 || m.attr === 1 || !m.bvid) { skipped++; continue; }
-        list.push({ bvid: m.bvid, aid: m.id, title: m.title, page: m.page, firstCid: m.ugc?.first_cid, duration: m.duration, cover: m.cover });
+        list.push({ bvid: m.bvid, aid: m.id, title: m.title, page: m.page, firstCid: m.ugc?.first_cid, duration: m.duration, cover: m.cover, pubdate: m.pubtime });
       }
       if (!d.has_more) break;
       pn++;
@@ -194,6 +198,7 @@ export class Resolver {
       kind: "favorite", title: upper ? `${title} (${upper})` : title, cover, sourceUrl,
       groups: [{ key: `fav:${mediaId}`, title: `收藏夹「${title}」(${list.length} 个稿件)`, items }],
       hints: skipped ? [`跳过了 ${skipped} 个失效/非视频条目`] : [],
+      subscribe: { type: "favorite", mediaId },
     };
   }
 
@@ -216,9 +221,9 @@ export class Resolver {
         if (v.ugc_season?.id === sid) items = this.seasonItems(v.ugc_season);
       } catch { /* 回退到逐个 pagelist */ }
       if (items.length) this.emit(`合集「${name}」`, items);
-      else items = await this.expand(arcs.map((a) => ({ bvid: a.bvid, aid: a.aid, title: a.title, duration: a.duration, cover: a.pic })));
+      else items = await this.expand(arcs.map((a) => ({ bvid: a.bvid, aid: a.aid, title: a.title, duration: a.duration, cover: a.pic, pubdate: a.pubdate })));
     }
-    return { kind: "season", title: name, cover, sourceUrl, groups: [{ key: `season:${sid}`, title: `合集「${name}」(${arcs.length} 个稿件)`, items }] };
+    return { kind: "season", title: name, cover, sourceUrl, groups: [{ key: `season:${sid}`, title: `合集「${name}」(${arcs.length} 个稿件)`, items }], subscribe: { type: "season", mid, sid } };
   }
 
   async series(mid: number, sid: number, sourceUrl: string): Promise<Resolved> {
@@ -232,8 +237,8 @@ export class Resolver {
       if (arcs.length >= (d.page?.total ?? 0) || !(d.archives?.length)) break;
       pn++;
     }
-    const items = await this.expand(arcs.map((a) => ({ bvid: a.bvid, aid: a.aid, title: a.title, duration: a.duration, cover: a.pic })));
-    return { kind: "series", title: name, sourceUrl, groups: [{ key: `series:${sid}`, title: `系列「${name}」(${arcs.length} 个稿件)`, items }] };
+    const items = await this.expand(arcs.map((a) => ({ bvid: a.bvid, aid: a.aid, title: a.title, duration: a.duration, cover: a.pic, pubdate: a.pubdate })));
+    return { kind: "series", title: name, sourceUrl, groups: [{ key: `series:${sid}`, title: `系列「${name}」(${arcs.length} 个稿件)`, items }], subscribe: { type: "series", mid, sid } };
   }
 
   async bangumi(t: { ep?: number; ss?: number; md?: number }, sourceUrl: string): Promise<Resolved> {
@@ -247,14 +252,14 @@ export class Resolver {
     const toItem = (e: any): VideoItem => ({
       cid: e.cid, aid: e.aid, bvid: e.bvid, epId: e.id ?? e.ep_id, cover: e.cover,
       title: [e.show_title ?? (e.title ? `第${e.title}话` : ""), e.long_title].filter(Boolean).join(" ") || String(e.id),
-      duration: e.duration ? Math.round(e.duration / 1000) : undefined, videoTitle: r.title,
+      duration: e.duration ? Math.round(e.duration / 1000) : undefined, videoTitle: r.title, pubdate: e.pub_time,
     });
     const groups: ResolvedGroup[] = [{ key: `pgc:${r.season_id}`, title: `正片 (${r.episodes?.length ?? 0})`, items: (r.episodes ?? []).map(toItem) }];
     this.emit(`番剧「${r.title}」`, groups[0].items);
     for (const sec of r.section ?? []) {
       if (sec.episodes?.length) groups.push({ key: `pgc:${r.season_id}:${sec.id}`, title: `${sec.title} (${sec.episodes.length})`, items: sec.episodes.map(toItem) });
     }
-    return { kind: "bangumi", title: r.title, cover: r.cover, sourceUrl, groups };
+    return { kind: "bangumi", title: r.title, cover: r.cover, sourceUrl, groups, subscribe: { type: "bangumi", ss: r.season_id } };
   }
 
   async cheese(t: { ep?: number; ss?: number }, sourceUrl: string): Promise<Resolved> {
@@ -262,5 +267,100 @@ export class Resolver {
     const d = await this.c.json<any>(`${API}/pugv/view/web/season?${q}`, this.o);
     const items: VideoItem[] = (d.episodes ?? []).map((e: any) => ({ cid: e.cid, aid: e.aid, epId: e.id, title: e.title, duration: e.duration, videoTitle: d.title, cover: e.cover }));
     return { kind: "cheese", title: d.title, cover: d.cover, sourceUrl, groups: [{ key: `cheese:${d.season_id}`, title: `课程 (${items.length})`, items }], hints: ["付费课程需要用已购买的账号登录才能拿到弹幕"] };
+  }
+
+  /* ---------------- UP 主 ---------------- */
+
+  /** UP 主投稿列表 (新 → 旧), stopAt 里的 bvid 出现就停 (订阅增量扫描用) */
+  async upArchives(mid: number, opts: { limit?: number; stopAt?: Set<string> } = {}): Promise<{ name: string; face?: string; arcs: { bvid: string; aid: number; title: string; cover: string; pubdate: number; duration?: number }[] }> {
+    const arcs: { bvid: string; aid: number; title: string; cover: string; pubdate: number; duration?: number }[] = [];
+    let name = `UP ${mid}`, face: string | undefined;
+    const dur = (s: string) => s?.split(":").reduce((a, b) => a * 60 + Number(b), 0);
+    for (let pn = 1; pn < 400; pn++) {
+      this.emit(`UP 主投稿第 ${pn} 页`);
+      // x/space/arc/list 不需要 WBI 签名; 失败时退回 wbi/arc/search
+      let page: { bvid: string; aid: number; title: string; cover: string; pubdate: number; duration?: number; author?: string }[] = [];
+      let count = 0;
+      try {
+        const d = await this.c.json<any>(`${API}/x/space/arc/list?mid=${mid}&pn=${pn}&ps=50&order=pubdate`, { ...this.o, retries: 1 });
+        page = (d?.archives ?? []).map((v: any) => ({ bvid: v.bvid, aid: v.aid, title: v.title, cover: v.pic, pubdate: v.pubdate, duration: v.duration, author: v.author?.name }));
+        count = d?.page?.count ?? 0;
+      } catch (e) {
+        if (e instanceof BiliError && e.kind === "aborted") throw e;
+        const d = await this.c.jsonWbi<any>(`${API}/x/space/wbi/arc/search`, { mid, ps: 50, pn, order: "pubdate", platform: "web", web_location: 1550101 }, { ...this.o, retries: 1 });
+        page = (d?.list?.vlist ?? []).map((v: any) => ({ bvid: v.bvid, aid: v.aid, title: v.title, cover: v.pic, pubdate: v.created, duration: dur(v.length), author: v.author }));
+        count = d?.page?.count ?? 0;
+      }
+      if (pn === 1 && page[0]?.author) name = page[0].author;
+      let stop = false;
+      for (const v of page) {
+        if (opts.stopAt?.has(v.bvid)) { stop = true; break; }
+        const { author: _a, ...arc } = v;
+        arcs.push(arc);
+        if (opts.limit && arcs.length >= opts.limit) { stop = true; break; }
+      }
+      if (stop || page.length < 50 || arcs.length >= count) break;
+    }
+    try { const card = await this.c.json<any>(`${API}/x/web-interface/card?mid=${mid}`, this.o); name = card?.card?.name ?? name; face = card?.card?.face; } catch { /* 名字拿不到不影响 */ }
+    return { name, face, arcs };
+  }
+
+  async up(mid: number, sourceUrl: string, limit?: number): Promise<Resolved> {
+    const { name, face, arcs } = await this.upArchives(mid, { limit });
+    const items = await this.expand(arcs.map((a) => ({ ...a })));
+    return {
+      kind: "up", title: `UP 主「${name}」`, cover: face, sourceUrl,
+      groups: [{ key: `up:${mid}`, title: `全部投稿 (${arcs.length} 个稿件)`, items: items.map((i) => ({ ...i, ownerMid: mid, ownerName: name })) }],
+      subscribe: { type: "up", mid, name },
+      hints: arcs.length > 200 ? [`投稿较多 (${arcs.length} 个), 可以只勾选需要的, 或在订阅里选择 "只跟踪以后新发的视频"`] : [],
+    };
+  }
+
+  /** 我关注的 UP 主 (需要该账号登录) */
+  async followings(mid: number, pn = 1): Promise<{ total: number; list: { mid: number; name: string; face: string; sign: string }[] }> {
+    const d = await this.c.json<any>(`${API}/x/relation/followings?vmid=${mid}&pn=${pn}&ps=50&order=desc&order_type=attention`, this.o);
+    return { total: d?.total ?? 0, list: (d?.list ?? []).map((u: any) => ({ mid: u.mid, name: u.uname, face: u.face, sign: u.sign })) };
+  }
+
+  /** 订阅目标的当前内容 (增量): 返回全部条目, 调用方自己和已知集合比较 */
+  async scan(t: SubTarget, known: Set<string>): Promise<{ title: string; items: VideoItem[] }> {
+    switch (t.type) {
+      case "up": {
+        const { name, arcs } = await this.upArchives(t.mid, { stopAt: known.size ? known : undefined });
+        return { title: `UP 主「${name}」`, items: await this.expand(arcs) };
+      }
+      case "video": { const r = await this.video({ bvid: t.bvid }, ""); return { title: r.title, items: r.groups[0].items }; }
+      case "favorite": { const r = await this.favorite(t.mediaId, ""); return { title: r.title, items: r.groups[0].items }; }
+      case "season": { const r = await this.season(t.mid, t.sid, ""); return { title: r.title, items: r.groups[0].items }; }
+      case "series": { const r = await this.series(t.mid, t.sid, ""); return { title: r.title, items: r.groups[0].items }; }
+      case "bangumi": { const r = await this.bangumi({ ss: t.ss }, ""); return { title: r.title, items: r.groups.flatMap((g) => g.items) }; }
+    }
+  }
+
+  /** 根据 cid 反查稿件 (旧版数据回填用): 尝试 aid / bvid / 标题搜索 */
+  async findByCid(cid: number, hints: { aid?: number; bvid?: string; keyword?: string }): Promise<VideoItem | null> {
+    const tryVideo = async (q: { aid?: number; bvid?: string }) => {
+      try {
+        const r = await this.video(q, "");
+        return r.groups.flatMap((g) => g.items).find((i) => i.cid === cid) ?? null;
+      } catch { return null; }
+    };
+    if (hints.bvid) { const r = await tryVideo({ bvid: hints.bvid }); if (r) return r; }
+    if (hints.aid) { const r = await tryVideo({ aid: hints.aid }); if (r) return r; }
+    if (hints.keyword) {
+      for (const type of ["media_bangumi", "media_ft", "video"]) {
+        try {
+          const d = await this.c.jsonWbi<any>(`${API}/x/web-interface/wbi/search/type`, { search_type: type, keyword: hints.keyword, page: 1 }, this.o);
+          for (const r of (d?.result ?? []).slice(0, 5)) {
+            if (type === "video") { const v = await tryVideo({ bvid: r.bvid }); if (v) return v; continue; }
+            if (!r.season_id) continue;
+            const b = await this.bangumi({ ss: r.season_id }, "");
+            const hit = b.groups.flatMap((g) => g.items).find((i) => i.cid === cid);
+            if (hit) return hit;
+          }
+        } catch { /* 搜索失败就算了 */ }
+      }
+    }
+    return null;
   }
 }

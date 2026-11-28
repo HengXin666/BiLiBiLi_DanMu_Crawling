@@ -99,7 +99,11 @@ export function Empty({ icon: Icon, title, desc, action }: { icon: React.Compone
 }
 
 export function Cover({ src, className }: { src?: string | null; className?: string }) {
-  if (!src || src.includes("transparent.png")) return <div className={cn("bili-gradient opacity-60", className)} />;
+  if (!src || src.includes("transparent.png")) return (
+    <div className={cn("grid place-items-center bg-gradient-to-br from-[#00a1d6]/15 to-[#fb7299]/15", className)}>
+      <svg viewBox="0 0 24 24" className="size-1/2 max-h-6 max-w-6 text-[#00a1d6]/50" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><rect x="3" y="7" width="18" height="13" rx="3.5" /><path d="M8 3l3 4M16 3l-3 4" /><path d="M9 12.5v2M15 12.5v2" /></svg>
+    </div>
+  );
   const s = src.replace(/^http:/, "https:");
   return <img src={`${s}@320w_200h_1c.webp`} referrerPolicy="no-referrer" loading="lazy" alt="" className={cn("object-cover", className)} onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />;
 }
@@ -115,33 +119,40 @@ export function Github({ className }: { className?: string }) {
 export type StepState = "done" | "active" | "pending" | "skipped" | "error";
 export interface FlowStep { key: string; title: string; desc: string; state: StepState; detail?: ReactNode }
 
-/** 横向流程图: 当前步骤高亮并带流光, 用于任务详情和新建任务的引导 */
-export function Flow({ steps, className }: { steps: FlowStep[]; className?: string }) {
+/** 横向流程图: 圆圈里始终是步骤号, 完成的带勾, 当前步骤高亮呼吸; 传 onSelect 可点击切换 */
+export function Flow({ steps, className, selected, onSelect }: { steps: FlowStep[]; className?: string; selected?: string; onSelect?: (key: string) => void }) {
   return (
     <ol className={cn("grid gap-2", className)} style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
-      {steps.map((s, i) => (
-        <li key={s.key} className="relative">
-          {i < steps.length - 1 && (
-            <div className={cn("absolute left-[calc(50%+18px)] right-[calc(-50%+18px)] top-[15px] h-0.5 rounded-full", s.state === "done" ? "bg-[var(--brand)]" : "bg-border")} />
-          )}
-          <div className="flex flex-col items-center gap-1.5 text-center">
-            <div className={cn(
-              "relative z-10 grid size-8 place-items-center rounded-full border-2 text-xs font-semibold transition-colors",
-              s.state === "done" && "border-[var(--brand)] bg-[var(--brand)] text-white",
-              s.state === "active" && "border-[var(--brand)] bg-background text-[var(--brand)] shadow-[0_0_0_4px_color-mix(in_oklab,var(--brand)_20%,transparent)]",
-              s.state === "pending" && "border-border bg-background text-muted-foreground",
-              s.state === "skipped" && "border-dashed border-border bg-background text-muted-foreground/60",
-              s.state === "error" && "border-destructive bg-destructive text-white",
-            )}>
-              {s.state === "done" ? "✓" : s.state === "error" ? "!" : s.state === "skipped" ? "–" : i + 1}
-              {s.state === "active" && <span className="absolute inset-0 animate-ping rounded-full border-2 border-[var(--brand)] opacity-30" />}
-            </div>
-            <div className={cn("text-xs font-medium", s.state === "pending" || s.state === "skipped" ? "text-muted-foreground" : "")}>{s.title}</div>
-            <div className="hidden text-[11px] leading-4 text-muted-foreground md:block">{s.desc}</div>
-            {s.detail && <div className="text-[11px] font-medium text-[var(--brand)] tabular">{s.detail}</div>}
-          </div>
-        </li>
-      ))}
+      {steps.map((s, i) => {
+        const sel = selected === s.key;
+        const Tag = onSelect ? "button" : "div";
+        return (
+          <li key={s.key} className="relative">
+            {i < steps.length - 1 && (
+              <div className={cn("absolute left-[calc(50%+20px)] right-[calc(-50%+20px)] top-[17px] h-0.5 rounded-full", s.state === "done" ? "bg-[var(--bili-blue)]" : "bg-border")} />
+            )}
+            <Tag type={onSelect ? "button" : undefined} onClick={onSelect ? () => onSelect(s.key) : undefined}
+              className={cn("relative flex w-full flex-col items-center gap-1.5 rounded-xl px-1 py-1 text-center", onSelect && "cursor-pointer transition-colors hover:bg-muted/60", sel && "bg-muted")}>
+              <div className={cn(
+                "relative z-10 grid size-9 place-items-center rounded-full border-2 text-sm font-semibold tabular transition-colors",
+                s.state === "done" && "border-[var(--bili-blue)] bg-[var(--bili-blue)] text-white",
+                s.state === "active" && "border-[var(--bili-blue)] bg-background text-[var(--bili-blue)] ring-4 ring-[var(--bili-blue)]/20",
+                s.state === "pending" && "border-muted-foreground/40 bg-background text-muted-foreground",
+                s.state === "skipped" && "border-dashed border-muted-foreground/40 bg-muted text-muted-foreground line-through",
+                s.state === "error" && "border-destructive bg-destructive text-white",
+              )}>
+                {i + 1}
+                {s.state === "done" && <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-success text-[10px] text-white ring-2 ring-background">✓</span>}
+                {s.state === "error" && <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-background text-[10px] font-bold text-destructive ring-2 ring-destructive">!</span>}
+                {s.state === "active" && <span className="absolute inset-0 animate-ping rounded-full border-2 border-[var(--bili-blue)] opacity-25" />}
+              </div>
+              <div className={cn("text-xs font-medium", (s.state === "pending" || s.state === "skipped") && "text-muted-foreground")}>{s.title}</div>
+              <div className="hidden text-[11px] leading-4 text-muted-foreground md:block">{s.state === "skipped" ? "本任务跳过" : s.desc}</div>
+              {s.detail && <div className="text-[11px] font-medium text-[var(--bili-blue)] tabular">{s.detail}</div>}
+            </Tag>
+          </li>
+        );
+      })}
     </ol>
   );
 }

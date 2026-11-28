@@ -6,6 +6,7 @@ export type ServerEvent =
   | { type: "log"; taskId: string | null; ts: number; level: string; msg: string }
   | { type: "request"; ok: boolean; ms: number; account: string | null; path: string; error?: string }
   | { type: "accounts" }
+  | { type: "subs" }
   | { type: "progress"; taskId: string; label: string; ratio: number };
 
 class Hub extends EventEmitter {

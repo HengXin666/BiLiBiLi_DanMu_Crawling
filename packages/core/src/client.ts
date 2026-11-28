@@ -3,6 +3,7 @@ import { CookiePool, type Lease, type AuthMode } from "./pool.ts";
 import { decodeSegReply, decodeWebView, type WebViewReply } from "./proto.ts";
 import type { Danmaku } from "./types.ts";
 import { sleep } from "./time.ts";
+import { mixinKey, signWbi } from "./wbi.ts";
 
 export type FetchLike = (url: string, init: { headers: Record<string, string>; signal?: AbortSignal; redirect?: RequestRedirect; method?: string }) => Promise<Response>;
 
@@ -103,6 +104,26 @@ export class BiliClient {
   }
   async bin(url: string, o: ReqOpts = {}): Promise<Uint8Array> {
     return (await this.raw(url, o, "bin")) as Uint8Array;
+  }
+
+  private wbiKey: { key: string; at: number } | null = null;
+  /** WBI 签名的 GET (部分空间/搜索接口需要), key 每 6 小时刷新 */
+  async jsonWbi<T = any>(base: string, params: Record<string, string | number>, o: ReqOpts = {}): Promise<T> {
+    if (!this.wbiKey || Date.now() - this.wbiKey.at > 6 * 3600_000) {
+      const j: any = await this.raw("https://api.bilibili.com/x/web-interface/nav", { ...o, retries: 2 }, "json").catch((e) => {
+        // 未登录时 nav 返回 -101 但 data 里仍有 wbi_img
+        if (e instanceof BiliError && e.kind === "auth") return null;
+        throw e;
+      });
+      let img = j?.data?.wbi_img;
+      if (!img) {
+        const r = await this.f("https://api.bilibili.com/x/web-interface/nav", { headers: this.opts.browser ? {} : { "User-Agent": UA, Referer: "https://www.bilibili.com/" } });
+        img = ((await r.json()) as any).data?.wbi_img;
+      }
+      const k = (u: string) => u.slice(u.lastIndexOf("/") + 1).split(".")[0];
+      this.wbiKey = { key: mixinKey(k(img.img_url), k(img.sub_url)), at: Date.now() };
+    }
+    return this.json<T>(`${base}?${signWbi(params, this.wbiKey.key)}`, o);
   }
 
   /* ---------------- 弹幕 ---------------- */

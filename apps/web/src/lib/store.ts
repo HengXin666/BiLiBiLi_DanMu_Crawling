@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api, eventsUrl } from "./api.ts";
-import type { TaskView, Stats, LogLine, AccountView, Group } from "./types.ts";
+import type { TaskView, Stats, LogLine, AccountView, Group, SubView } from "./types.ts";
 
 type Listener = () => void;
 
@@ -9,6 +9,7 @@ class Store {
   stats: Stats | null = null;
   accounts: AccountView[] = [];
   groups = new Map<string, Group>();
+  subs: SubView[] = [];
   logs: LogLine[] = [];
   connected = false;
   progress = new Map<string, { label: string; ratio: number }>();
@@ -30,11 +31,15 @@ class Store {
       api<TaskView[]>("/tasks"), api<Stats>("/stats"), api<AccountView[]>("/accounts"), api<LogLine[]>("/logs"), api<Group[]>("/groups"),
     ]);
     this.groups = new Map(groups.map((g) => [g.id, g]));
+    this.subs = await api<SubView[]>("/subs").catch(() => []);
     this.tasks = new Map(tasks.map((t) => [t.id, t]));
     this.stats = stats; this.accounts = accounts; this.logs = logs;
     this.notify();
   }
   async refreshStats() { this.stats = await api<Stats>("/stats"); this.notify(); }
+  private subsTimer = 0;
+  private scheduleSubs() { clearTimeout(this.subsTimer); this.subsTimer = window.setTimeout(() => void this.refreshSubs(), 300); }
+  async refreshSubs() { this.subs = await api<SubView[]>("/subs"); this.notify(); }
   async refreshGroups() { const g = await api<Group[]>("/groups"); this.groups = new Map(g.map((x) => [x.id, x])); this.notify(); }
   async refreshAccounts() { this.accounts = await api<AccountView[]>("/accounts"); this.notify(); }
 
@@ -60,7 +65,8 @@ class Store {
           this.reqTicker.push({ t: Date.now(), ok: e.ok, ms: e.ms });
           if (this.reqTicker.length > 300) this.reqTicker.splice(0, 100);
           break;
-        case "accounts": void this.refreshAccounts(); break;
+        case "accounts": void this.refreshAccounts(); void this.refreshStats(); break;
+        case "subs": this.scheduleSubs(); break;
       }
       this.notify();
     };

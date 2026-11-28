@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle, Button, Slid
 import { api } from "../../lib/api.ts";
 import { store } from "../../lib/store.ts";
 
-interface Settings { interval: [number, number]; monitorInterval: number; monitorMin: number; monitorMax: number; maxConcurrent: number }
+interface Settings { interval: [number, number]; monitorInterval: number; monitorMin: number; monitorMax: number; maxConcurrent: number; requestBudget: number; monitorTarget: number; subInterval: number }
 const ACCENTS = ["indigo", "rose", "emerald", "amber", "zinc", "ink"] as const;
 
 export default function SettingsPage() {
@@ -45,11 +45,13 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
       <Card>
-        <CardHeader><CardTitle className="flex items-center gap-2"><Radar className="size-4" />实时监听默认值</CardTitle><CardDescription>间隔会自适应: 有新弹幕缩短, 发现删除直接拉到最短, 长时间没变化慢慢拉长.</CardDescription></CardHeader>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Radar className="size-4" />实时监听与订阅</CardTitle><CardDescription>间隔由算法按每个视频的弹幕到达率、时段和星期自动学习, 这里只设边界和总预算.</CardDescription></CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-3">
-          <Field label="起始间隔 (分钟)"><Input type="number" value={Math.round(s.monitorInterval / 60)} onChange={(e) => setS({ ...s, monitorInterval: +e.target.value * 60 })} onBlur={() => save({})} /></Field>
-          <Field label="最短 (分钟)"><Input type="number" value={Math.round(s.monitorMin / 60)} onChange={(e) => setS({ ...s, monitorMin: +e.target.value * 60 })} onBlur={() => save({})} /></Field>
-          <Field label="最长 (分钟)"><Input type="number" value={Math.round(s.monitorMax / 60)} onChange={(e) => setS({ ...s, monitorMax: +e.target.value * 60 })} onBlur={() => save({})} /></Field>
+          <Field label="最短间隔 (分钟)"><Input type="number" value={Math.round(s.monitorMin / 60)} onChange={(e) => setS({ ...s, monitorMin: +e.target.value * 60 })} onBlur={() => save({})} /></Field>
+          <Field label="最长间隔 (小时)"><Input type="number" value={Math.round(s.monitorMax / 3600)} onChange={(e) => setS({ ...s, monitorMax: +e.target.value * 3600 })} onBlur={() => save({})} /></Field>
+          <Field label="每轮容忍新弹幕 (条)" description="越大越省请求"><Input type="number" value={s.monitorTarget} onChange={(e) => setS({ ...s, monitorTarget: +e.target.value })} onBlur={() => save({})} /></Field>
+          <Field label="请求预算 (次/小时)" description="监听 + 订阅扫描合计"><Input type="number" value={s.requestBudget} onChange={(e) => setS({ ...s, requestBudget: +e.target.value })} onBlur={() => save({})} /></Field>
+          <Field label="订阅扫描间隔 (小时)" description="新建订阅的默认值"><Input type="number" value={Math.round(s.subInterval / 3600)} onChange={(e) => setS({ ...s, subInterval: +e.target.value * 3600 })} onBlur={() => save({})} /></Field>
         </CardContent>
       </Card>
       <Card>
@@ -57,6 +59,9 @@ export default function SettingsPage() {
         <CardContent className="flex gap-2">
           <Input value={legacyDir} onChange={(e) => setLegacyDir(e.target.value)} placeholder="/legacy/reqData" className="font-mono" />
           <Button onClick={doImport} disabled={!legacyDir || importing}>{importing ? "导入中…" : "导入"}</Button>
+        </CardContent>
+        <CardContent className="pt-0">
+          <Button size="sm" variant="outline" onClick={async () => { toast.info("开始回填, 可能需要一会儿"); const r = await api<{ steps: number; meta: number }>("/backfill", { body: {} }); toast.success(`恢复 ${r.steps} 步爬取记录, 补全 ${r.meta} 个分P 的视频信息`); void store.refresh(); }}>重新回填旧数据 (爬取记录 / 封面 / BV)</Button>
         </CardContent>
       </Card>
       <Card>

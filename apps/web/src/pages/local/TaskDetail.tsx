@@ -100,6 +100,7 @@ export default function TaskDetail({ id }: { id: string }) {
       </div>
 
       <Card className="py-5"><CardContent className="px-5"><Flow steps={flowSteps(t)} /></CardContent></Card>
+      {!t.bvid && <LinkVideo id={id} cid={t.cid} />}
       {locked && (
         <Alert variant="info">
           <AlertTitle>历史区间已被实时监听打散</AlertTitle>
@@ -299,7 +300,7 @@ function MonitorTab({ an, t }: { an: Analytics | null; t: any }) {
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-4">
         <Stat label="已监听轮数" value={t.monitor.rounds} />
-        <Stat label="当前间隔 (分钟)" value={Math.round(t.monitor.interval / 60)} hint={`范围 ${Math.round(t.monitor.minInterval / 60)}–${Math.round(t.monitor.maxInterval / 60)} 分钟`} />
+        <Stat label="当前间隔 (分钟)" value={Math.round(t.monitor.interval / 60)} hint={t.monitor.planReason ?? `范围 ${Math.round(t.monitor.minInterval / 60)} 分钟 – ${Math.round(t.monitor.maxInterval / 3600)} 小时`} />
         <Stat label="上一轮新增" value={t.monitor.lastAdded} hint={fmtAgo(t.monitor.lastRoundAt)} />
         <Stat label="下一轮" value={null} hint={t.monitor.enabled ? fmtAgo(t.monitor.nextRoundAt) : "已关闭"} />
       </div>
@@ -314,6 +315,23 @@ function MonitorTab({ an, t }: { an: Analytics | null; t: any }) {
       </div>
       <DeletionAnalysis an={an} />
     </div>
+  );
+}
+
+function LinkVideo({ id, cid }: { id: string; cid: number }) {
+  const [v, setV] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Alert variant="info">
+      <AlertTitle>没有视频信息 (旧版导入或直接输入的 cid)</AlertTitle>
+      <AlertDescription className="space-y-2">
+        <div>贴一个包含 cid {cid} 的视频 / 番剧链接, 就能补全封面、BV、时长和发布时间 (发布时间会让实时监听的间隔更准).</div>
+        <div className="flex gap-2">
+          <Input size="sm" value={v} onChange={(e) => setV(e.target.value)} placeholder="https://www.bilibili.com/video/BV… 或 bangumi/play/ss…" className="max-w-md" />
+          <Button size="sm" disabled={!v || busy} onClick={async () => { setBusy(true); try { const r: any = await api(`/tasks/${id}/link`, { body: { input: v } }); toast.success(`已关联: ${r.videoTitle ?? r.title}`); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } }}>关联</Button>
+        </div>
+      </AlertDescription>
+    </Alert>
   );
 }
 

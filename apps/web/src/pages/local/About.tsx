@@ -1,2 +1,2 @@
-import AboutView from "../shared/AboutView.tsx";
-export default function About() { return <AboutView mode="local" />; }
+import AboutShared from "../shared/About.tsx";
+export default function About() { return <AboutShared mode="local" />; }

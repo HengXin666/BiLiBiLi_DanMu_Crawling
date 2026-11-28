@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { LayoutDashboard, ListVideo, Radar, Wrench, UserRound, Settings2, Plus, KeyRound, Wifi, WifiOff, Info } from "lucide-react";
+import { LayoutDashboard, ListVideo, Radar, Wrench, UserRound, Settings2, Plus, KeyRound, Wifi, WifiOff, Info, GraduationCap, Rss } from "lucide-react";
+import Guide from "./pages/local/Guide.tsx";
+import Subs from "./pages/local/Subs.tsx";
 import { StatusStrip } from "./components/StatusStrip.tsx";
 import AboutLocal from "./pages/local/About.tsx";
 import { Shell, type NavItem } from "./components/Shell.tsx";
@@ -24,6 +26,7 @@ export default function LocalApp() {
   const monitoring = useStore((s) => [...s.tasks.values()].filter((t) => t.monitor.enabled).length);
   const running = useStore((s) => [...s.tasks.values()].filter((t) => t.running === "history").length);
   const accounts = useStore((s) => s.accounts);
+  const subsCount = useStore((s) => s.subs.length);
 
   const boot = async () => {
     try {
@@ -47,12 +50,14 @@ export default function LocalApp() {
     { key: "dashboard", label: "总览", icon: LayoutDashboard, group: "工作台" },
     { key: "tasks", label: "爬取任务", icon: ListVideo, group: "工作台", badge: running || undefined },
     { key: "monitor", label: "实时监听", icon: Radar, group: "工作台", badge: monitoring || undefined },
+    { key: "subs", label: "订阅", icon: Rss, group: "工作台", badge: subsCount || undefined },
     { key: "tools", label: "弹幕工具", icon: Wrench, group: "工作台" },
     { key: "accounts", label: "账号", icon: UserRound, group: "配置", badge: accounts.length || undefined },
     { key: "settings", label: "设置", icon: Settings2, group: "配置" },
-    { key: "about", label: "关于", icon: Info, group: "配置" },
+    { key: "guide", label: "教程", icon: GraduationCap, group: "帮助" },
+    { key: "about", label: "关于", icon: Info, group: "帮助" },
   ];
-  const titles: Record<string, string> = { dashboard: "总览", tasks: "爬取任务", monitor: "实时监听", tools: "弹幕工具", accounts: "账号与登录", settings: "设置", about: "关于" };
+  const titles: Record<string, string> = { dashboard: "总览", tasks: "爬取任务", monitor: "实时监听", tools: "弹幕工具", accounts: "账号与登录", settings: "设置", about: "关于", guide: "教程", subs: "订阅" };
 
   if (ready === "loading") return <div className="grid h-full place-items-center"><Spin label="连接后端…" /></div>;
   if (ready === "down") return <Down onRetry={boot} />;
@@ -88,6 +93,8 @@ export default function LocalApp() {
       {page === "accounts" && <Accounts />}
       {page === "settings" && <Settings />}
       {page === "about" && <AboutLocal />}
+      {page === "guide" && <Guide />}
+      {page === "subs" && <Subs />}
       <NewTaskSheet open={newOpen} onOpenChange={setNewOpen} />
     </Shell>
   );

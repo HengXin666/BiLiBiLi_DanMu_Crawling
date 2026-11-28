@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, createWriteStream, 
 import { join } from "node:path";
 import QRCode from "qrcode";
 import {
-  BiliClient, CookiePool, Resolver, runHistory, runRealtimeRound, nextInterval, defaultHistoryState, defaultMonitorState, cookieHeader,
+  BiliClient, CookiePool, Resolver, runHistory, runRealtimeRound, defaultHistoryState, cookieHeader, emptyModel, emptyProfile, learn, planInterval, spread, type RateModel, type GlobalProfile,
   xmlChunks, bjDayStart, nowSec, BiliError, type HistoryState, type VideoItem, type Danmaku,
 } from "@bdc/core";
 import { openDb, SqliteStore, DM_COLS } from "../../server/src/db.ts";
@@ -31,10 +31,10 @@ const T0 = Date.now();
 const gh = new GH();
 const runUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : undefined;
 
-interface Item extends VideoItem { history: HistoryState; lastRoundAt?: number; nextRoundAt?: number; interval?: number; special?: string[]; biliCount?: number; error?: string }
+interface Item extends VideoItem { history: HistoryState; lastRoundAt?: number; nextRoundAt?: number; interval?: number; special?: string[]; biliCount?: number; error?: string; model?: RateModel }
 interface State {
   issue: number; author: string; request: WorkflowRequest; items: Item[]; statusCommentId?: number; cookieEnc?: string; account?: string;
-  startedAt: number; summarySent?: boolean; digestAt?: number; lastDeletedNotified?: number; rounds: number; lastResultAt?: number; stopped?: boolean;
+  profile?: GlobalProfile; startedAt: number; summarySent?: boolean; digestAt?: number; lastDeletedNotified?: number; rounds: number; lastResultAt?: number; stopped?: boolean;
 }
 
 /* ---------------- 工具 ---------------- */
@@ -276,7 +276,7 @@ async function run() {
       await refresh({ phase: "monitoring", message: "建立实时监听基线 (第一轮)" }, true);
       for (const it of st.items) {
         const r = await runRealtimeRound({ client, store, cid: it.cid, aid: it.aid, duration: it.duration, prevRoundAt: null, knownSpecial: it.special });
-        it.lastRoundAt = r.at; it.special = r.special; it.biliCount = r.biliCount; it.interval = 600; it.nextRoundAt = r.at + 600;
+        it.lastRoundAt = r.at; it.special = r.special; it.biliCount = r.biliCount; it.interval = 600; it.nextRoundAt = r.at + 600 + spread(String(it.cid), 1800);
       }
       st.rounds++;
       saveState(st);
@@ -359,8 +359,9 @@ async function monitor() {
     for (const it of due) {
       try {
         const r = await runRealtimeRound({ client, store, cid: it.cid, aid: it.aid, duration: it.duration, prevRoundAt: it.lastRoundAt ?? null, knownSpecial: it.special });
-        const m = { ...defaultMonitorState(it.interval ?? 600), minInterval: 120, maxInterval: 6 * 3600 };
-        it.interval = nextInterval(m, r);
+        // 和本地版同一套智能间隔: 按到达率 / 时段 / 发布时长学习; 定时任务本身每 10 分钟才唤醒一次, 所以最短 10 分钟
+        if (it.lastRoundAt) it.model = learn(it.model ?? emptyModel(), st.profile ?? emptyProfile(), r.fresh, it.lastRoundAt, r.at, { pubdate: it.pubdate, biliCount: r.biliCount, deleted: r.deleted });
+        it.interval = planInterval({ model: it.model ?? emptyModel(), global: st.profile ?? emptyProfile(), now: r.at, pubdate: it.pubdate, biliCount: r.biliCount, minInterval: 600, maxInterval: 24 * 3600, target: 40 }).interval;
         it.lastRoundAt = r.at; it.nextRoundAt = r.at + it.interval; it.special = r.special; it.biliCount = r.biliCount; it.error = undefined;
         deletedThisRun += r.deleted;
         console.log(`[${it.cid}] 实时 ${r.fetched} 条, 新增 ${r.added}, 删除 ${r.deleted}, 下次 ${it.interval}s`);

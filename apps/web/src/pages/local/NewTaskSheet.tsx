@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
-import { Link2, Search, Film, FolderHeart, Library, Tv, GraduationCap, Hash, Layers } from "lucide-react";
+import { Link2, Search, Film, FolderHeart, Library, Tv, GraduationCap, Hash, Layers, Users, Rss } from "lucide-react";
+import { Switch } from "../../ui.ts";
+import { go } from "../../lib/router.ts";
 type DateRange = { from: Date | undefined; to?: Date };
 import {
   Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter, Button, Textarea, Alert, AlertDescription, Tree, type TreeNode,
@@ -8,19 +10,19 @@ import {
 import { api, headers as authHeaders } from "../../lib/api.ts";
 import { useStore } from "../../lib/store.ts";
 import { Flow } from "../../components/bits.tsx";
-import { go } from "../../lib/router.ts";
 import { fmtDur } from "../../lib/format.ts";
 import type { Resolved, VideoItem } from "../../lib/types.ts";
 import { Cover } from "../../components/bits.tsx";
 import { parseTarget } from "@bdc/core";
 
-const KIND_ICON: Record<string, React.ComponentType<{ className?: string }>> = { video: Film, favorite: FolderHeart, season: Library, series: Layers, bangumi: Tv, cheese: GraduationCap, cid: Hash, batch: Link2 };
-const KIND_LABEL: Record<string, string> = { video: "视频", favorite: "收藏夹", season: "合集", series: "系列", bangumi: "番剧/影视", cheese: "课程", cid: "cid", batch: "批量", short: "短链" };
+const KIND_ICON: Record<string, React.ComponentType<{ className?: string }>> = { up: Users, video: Film, favorite: FolderHeart, season: Library, series: Layers, bangumi: Tv, cheese: GraduationCap, cid: Hash, batch: Link2 };
+const KIND_LABEL: Record<string, string> = { up: "UP 主", video: "视频", favorite: "收藏夹", season: "合集", series: "系列", bangumi: "番剧/影视", cheese: "课程", cid: "cid", batch: "批量", short: "短链" };
 const EXAMPLES = [
   ["单视频 / 多P", "https://www.bilibili.com/video/BV1xx411c7mD"],
   ["收藏夹", "https://space.bilibili.com/<mid>/favlist?fid=<fid>"],
   ["合集", "https://space.bilibili.com/<mid>/lists/<sid>?type=season"],
   ["番剧", "https://www.bilibili.com/bangumi/play/ss33802"],
+  ["UP 主", "https://space.bilibili.com/<mid>"],
 ];
 
 export default function NewTaskSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
@@ -37,6 +39,7 @@ export default function NewTaskSheet({ open, onOpenChange }: { open: boolean; on
   const [stage, setStage] = useState("");
   const [found, setFound] = useState(0);
   const [live, setLive] = useState<{ cid: number; title: string; videoTitle?: string }[]>([]);
+  const [track, setTrack] = useState(true);
 
   const detected = useMemo(() => input.split(/[\n\s,，]+/).filter(Boolean).map((l) => ({ l, t: parseTarget(l) })), [input]);
 
@@ -120,6 +123,7 @@ export default function NewTaskSheet({ open, onOpenChange }: { open: boolean; on
         body: {
           title: res.title, kind: res.kind, sourceUrl: res.sourceUrl, cover: res.cover, items: selectedItems, range: [r0, r1],
           history: mode !== "monitor", monitor: mode !== "history", monitorInterval: Number(interval),
+          subscribe: res.subscribe, track: track && !!res.subscribe, allItems: res.groups[0]?.items, account: account === "auto" ? undefined : account,
         },
       });
       toast.success(`已创建 ${ids.length} 个任务`, { description: mode === "monitor" ? "马上开始第一轮实时抓取" : "已加入队列, 按账号池节奏爬取" });
@@ -171,7 +175,8 @@ export default function NewTaskSheet({ open, onOpenChange }: { open: boolean; on
                   <Button size="sm" onClick={resolve} disabled={!input.trim() || loading}><Search className="size-3.5" />{loading ? "解析中…" : "解析"}</Button>
                 </div>
               </div>
-              <p className="text-[11px] text-muted-foreground">私密收藏夹、已购课程需要选择收藏夹主人 / 购买者自己的账号. 解析用的账号只影响解析, 爬取时仍使用账号池.</p>
+              <p className="text-[11px] text-muted-foreground">私密收藏夹、已购课程需要选择收藏夹主人 / 购买者自己的账号. 解析用的账号只影响解析, 爬取时仍使用账号池.
+                想按关注的 UP 主批量订阅? <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => { onOpenChange(false); go("subs"); }}>去订阅页多选</button></p>
             </div>
 
             {loading && (
@@ -209,6 +214,16 @@ export default function NewTaskSheet({ open, onOpenChange }: { open: boolean; on
                     <RadioGroupCard value="monitor" title="只实时监听" description="不需要登录, 马上开始" />
                   </RadioGroup>
                 </Field>
+                {res.subscribe && (
+                  <div className="flex items-start gap-3 rounded-2xl border p-3">
+                    <Rss className="mt-0.5 size-4 shrink-0 text-primary" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium">跟踪新增</div>
+                      <div className="text-xs text-muted-foreground">{res.subscribe.type === "video" ? "每天检查一次是否补发了新分P, 有就自动加入" : res.subscribe.type === "up" ? "每天扫描一次 UP 主的新投稿 (含近期视频补发的分P), 自动加入" : "每天扫描一次是否有新视频 / 新分P, 自动加入同一分组"}. 扫描时间自动打散.</div>
+                    </div>
+                    <Switch checked={track} onCheckedChange={setTrack} />
+                  </div>
+                )}
                 <div className="grid gap-4 sm:grid-cols-2">
                   {mode !== "monitor" && (
                     <Field label="历史时间范围" description={mode === "history+monitor" ? "留空 = 全部. 选了右边界, 进入监听前会自动把右边界到现在补齐" : "留空 = 从现在一直爬到最早"}>

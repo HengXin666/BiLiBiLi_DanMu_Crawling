@@ -3,7 +3,7 @@
 @import "@hx/ui/fonts.css";
 @source "./**/*.{ts,tsx}";
 
-:root { --bili: #fb7299; }
+:root { --bili: #fb7299; --bili-blue: #00a1d6; }
 html, body, #root { height: 100%; }
 body { font-feature-settings: "tnum" 1; }
 .tabular { font-variant-numeric: tabular-nums; }

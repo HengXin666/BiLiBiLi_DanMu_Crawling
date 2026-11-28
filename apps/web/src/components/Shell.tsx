@@ -3,7 +3,7 @@ import { Moon, Sun } from "lucide-react";
 import { Github } from "./bits.tsx";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset,
-  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger, Button, useTheme,
+  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, Button, useTheme,
   Tooltip, TooltipContent, TooltipTrigger, Separator, cn,
 } from "../ui.ts";
 
@@ -83,7 +83,6 @@ export function Shell(props: {
             </div>
           </div>
         </SidebarFooter>
-        <SidebarRail />
       </Sidebar>
       <SidebarInset className="min-w-0">
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">

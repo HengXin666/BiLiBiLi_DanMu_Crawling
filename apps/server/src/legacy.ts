@@ -8,6 +8,7 @@ import type { Engine } from "./engine.ts";
 export function importLegacy(engine: Engine, root: string): { tasks: number; danmaku: number; accounts: number; skipped: string[] } {
   const res = { tasks: 0, danmaku: 0, accounts: 0, skipped: [] as string[] };
   if (!existsSync(root)) throw new Error(`目录不存在: ${root}`);
+  engine.setSetting("legacyDir", root);
   const walk = (dir: string, out: string[]) => {
     for (const f of readdirSync(dir)) {
       const p = join(dir, f);
@@ -67,5 +68,6 @@ export function importLegacy(engine: Engine, root: string): { tasks: number; dan
     });
     res.tasks += ids.length;
   }
+  setTimeout(() => void import("./backfill.ts").then((m) => m.backfillAll(engine)), 500);
   return res;
 }

@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS danmaku(
 CREATE INDEX IF NOT EXISTS idx_dm_ctime ON danmaku(cid, ctime);
 CREATE INDEX IF NOT EXISTS idx_dm_rt ON danmaku(cid, progress) WHERE rt_seen IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_dm_missing ON danmaku(cid, missing_since) WHERE missing_since IS NOT NULL;
+CREATE TABLE IF NOT EXISTS subscriptions(
+  id TEXT PRIMARY KEY, target TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, group_id TEXT, opts TEXT NOT NULL,
+  known TEXT NOT NULL DEFAULT '{}', interval INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, account TEXT,
+  next_scan_at INTEGER NOT NULL, last_scan_at INTEGER, last_added INTEGER NOT NULL DEFAULT 0, total_added INTEGER NOT NULL DEFAULT 0,
+  scans INTEGER NOT NULL DEFAULT 0, error TEXT, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, ts INTEGER NOT NULL, level TEXT NOT NULL, msg TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_logs_task ON logs(task_id, id);
 CREATE TABLE IF NOT EXISTS steps(task_id TEXT NOT NULL, at INTEGER NOT NULL, date TEXT, fetched INTEGER, added INTEGER);

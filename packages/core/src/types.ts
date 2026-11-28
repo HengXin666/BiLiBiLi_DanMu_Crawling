@@ -40,6 +40,10 @@ export interface VideoItem {
   videoTitle?: string;    // 所属稿件标题
   cover?: string;
   epId?: number;
+  /** 发布时间 unix 秒 */
+  pubdate?: number;
+  ownerMid?: number;
+  ownerName?: string;
 }
 
 export interface ResolvedGroup {
@@ -49,14 +53,24 @@ export interface ResolvedGroup {
 }
 
 export interface Resolved {
-  kind: "video" | "season" | "series" | "favorite" | "bangumi" | "cheese" | "cid" | "batch";
+  kind: "video" | "season" | "series" | "favorite" | "bangumi" | "cheese" | "cid" | "batch" | "up";
   title: string;
   cover?: string;
   sourceUrl: string;
   groups: ResolvedGroup[];
   /** 解析时的提示, 如 "该视频属于合集 xx, 可切换为整个合集" */
   hints?: string[];
+  /** 可以订阅 (定期扫描新增) 的目标 */
+  subscribe?: SubTarget;
 }
+
+export type SubTarget =
+  | { type: "up"; mid: number; name?: string }
+  | { type: "season"; mid: number; sid: number }
+  | { type: "series"; mid: number; sid: number }
+  | { type: "favorite"; mediaId: number }
+  | { type: "bangumi"; ss: number }
+  | { type: "video"; bvid: string };
 
 export type HistoryPhase = "idle" | "bas" | "history" | "done" | "paused" | "error";
 
@@ -86,6 +100,11 @@ export interface MonitorState {
   lastAdded: number;
   lastMissing: number;
   error?: { kind: string; message: string };
+  /** 智能间隔的学习状态 */
+  model?: import("./planner.ts").RateModel;
+  /** 上次规划的原因 / 预测到达率 (条/小时) */
+  planReason?: string;
+  planRate?: number;
 }
 
 export const defaultHistoryState = (range: [number, number] = [0, 0]): HistoryState => ({
@@ -93,5 +112,5 @@ export const defaultHistoryState = (range: [number, number] = [0, 0]): HistorySt
 });
 
 export const defaultMonitorState = (interval = 600): MonitorState => ({
-  enabled: false, interval, minInterval: 60, maxInterval: 6 * 3600, rounds: 0, lastAdded: 0, lastMissing: 0,
+  enabled: false, interval, minInterval: 120, maxInterval: 24 * 3600, rounds: 0, lastAdded: 0, lastMissing: 0,
 });

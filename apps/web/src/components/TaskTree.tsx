@@ -6,7 +6,7 @@ import { taskStatus } from "../lib/status.ts";
 import { fmtCompact, fmtNum } from "../lib/format.ts";
 import { go } from "../lib/router.ts";
 import type { Group, TaskView } from "../lib/types.ts";
-import { StatusBadge } from "./bits.tsx";
+import { StatusBadge, Cover } from "./bits.tsx";
 
 const KIND_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
   favorite: FolderHeart, video: Film, season: Library, series: Layers, bangumi: Tv, cheese: GraduationCap, cid: Hash, batch: Link2, legacy: FolderInput,
@@ -32,10 +32,11 @@ export function TaskTree({ tasks, groups, progress, defaultOpen = "groups", clas
   const tree = useMemo(() => buildTree(tasks, groups), [tasks, groups]);
   const nodes: TreeNode<TaskView | null>[] = useMemo(() => tree.map((g) => {
     const GI = KIND_ICON[g.kind ?? ""] ?? Film;
-    const taskNode = (t: TaskView, label?: string): TreeNode<TaskView | null> => {
+    const taskNode = (t: TaskView, label?: string, cover?: boolean): TreeNode<TaskView | null> => {
       const st = taskStatus(t);
       return {
         id: `t:${t.id}`, label: label ?? t.title, textValue: t.title, data: t,
+        icon: cover ? <Cover src={t.cover} className="h-7 w-11 shrink-0 rounded" /> : undefined,
         trailing: (
           <div className="flex items-center gap-3">
             <StatusBadge {...st} />
@@ -44,13 +45,20 @@ export function TaskTree({ tasks, groups, progress, defaultOpen = "groups", clas
         ),
       };
     };
+    const nice = (t: TaskView) => (/^P\d+$|^cid /.test(t.title) ? t.videoTitle ?? t.title : t.title);
     const single = g.videos.length === 1 && g.videos[0].tasks.length === 1;
-    if (single) return { ...taskNode(g.videos[0].tasks[0], g.videos[0].tasks[0].videoTitle ?? g.title), icon: <GI className="size-4" /> };
+    if (single) return taskNode(g.videos[0].tasks[0], nice(g.videos[0].tasks[0]), true);
     return {
-      id: `g:${g.id}`, label: g.title, textValue: g.title, icon: <GI className="size-4" />, data: null,
+      id: `g:${g.id}`, label: g.title, textValue: g.title, data: null,
+      icon: (
+        <span className="relative shrink-0">
+          <Cover src={g.cover ?? g.videos[0]?.cover} className="h-8 w-12 rounded" />
+          <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded bg-background shadow-sm"><GI className="size-3" /></span>
+        </span>
+      ),
       trailing: <div className="flex items-center gap-3"><span className="text-[11px] text-muted-foreground">{g.tasks.length} 个分P</span><AggCells a={aggregate(g.tasks)} /></div>,
-      children: g.videos.map((v) => v.tasks.length === 1 ? taskNode(v.tasks[0], v.tasks[0].page && v.tasks[0].page > 1 ? v.tasks[0].title : v.title) : {
-        id: `v:${g.id}:${v.key}`, label: v.title, textValue: v.title, icon: <Film className="size-3.5" />, data: null,
+      children: g.videos.map((v) => v.tasks.length === 1 ? taskNode(v.tasks[0], nice(v.tasks[0]), true) : {
+        id: `v:${g.id}:${v.key}`, label: v.title, textValue: v.title, icon: <Cover src={v.cover} className="h-7 w-11 shrink-0 rounded" />, data: null,
         trailing: <div className="flex items-center gap-3"><span className="text-[11px] text-muted-foreground">{v.tasks.length}P</span><AggCells a={aggregate(v.tasks)} /></div>,
         children: v.tasks.map((t) => taskNode(t)),
       }),
@@ -68,7 +76,6 @@ export function TaskTree({ tasks, groups, progress, defaultOpen = "groups", clas
       defaultExpanded={expanded}
       selectionMode="none"
       lines
-      size="sm"
       className={cn("rounded-xl", className)}
       onAction={(n) => n.data && go(`tasks/${(n.data as TaskView).id}`)}
       renderLabel={(n) => (
