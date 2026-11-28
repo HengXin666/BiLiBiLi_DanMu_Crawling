@@ -35,8 +35,22 @@ export type { TreeNode } from "@hx/ui/ui/tree";
 export { Toaster } from "@hx/ui/ui/sonner";
 export { Kbd } from "@hx/ui/ui/kbd";
 export {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset,
-  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger, SidebarSeparator,
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarRail,
+  SidebarTrigger,
+  SidebarSeparator,
 } from "@hx/ui/ui/sidebar";
 export { AreaTrend, BarCompare, Donut, Sparkline, HeatCalendar, DataTable, ComboChart, Gauge } from "@hx/ui/data";
 export type { ColumnDef } from "@hx/ui/data";

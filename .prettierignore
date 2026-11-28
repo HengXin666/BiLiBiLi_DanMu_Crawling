@@ -1,0 +1,6 @@
+legacy
+vendor
+**/dist
+**/dist-pages
+pnpm-lock.yaml
+*.md

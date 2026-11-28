@@ -1,0 +1,12 @@
+{
+  "issue": 1,
+  "request": {
+    "links": "-- --help",
+    "mode": "monitor",
+    "login": "none",
+    "notify": "done",
+    "range": null
+  },
+  "generatedAt": "2026-11-28T10:28:21.493Z",
+  "items": []
+}

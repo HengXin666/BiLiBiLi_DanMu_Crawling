@@ -20,7 +20,13 @@ export default function WorkflowApp() {
     { key: "guide", label: "教程", icon: GraduationCap },
     { key: "about", label: "关于", icon: Info },
   ];
-  const titles: Record<string, string> = { submit: "提交抓取", track: "我的请求", tools: "弹幕工具", about: "关于", guide: "教程" };
+  const titles: Record<string, string> = {
+    submit: "提交抓取",
+    track: "我的请求",
+    tools: "弹幕工具",
+    about: "关于",
+    guide: "教程",
+  };
   return (
     <Shell nav={nav} active={page} onNavigate={(k) => go(k)} title={titles[page]} modeLabel="工作流版">
       {page === "submit" && <Submit />}

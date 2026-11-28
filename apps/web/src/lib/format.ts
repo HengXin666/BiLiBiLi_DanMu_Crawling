@@ -26,12 +26,23 @@ export function fmtDur(sec: number): string {
   sec = Math.max(0, Math.round(sec));
   if (sec < 60) return `${sec} 秒`;
   if (sec < 3600) return `${Math.floor(sec / 60)} 分钟`;
-  if (sec < 86400) return `${Math.floor(sec / 3600)} 小时${Math.floor((sec % 3600) / 60) ? ` ${Math.floor((sec % 3600) / 60)} 分` : ""}`;
+  if (sec < 86400)
+    return `${Math.floor(sec / 3600)} 小时${Math.floor((sec % 3600) / 60) ? ` ${Math.floor((sec % 3600) / 60)} 分` : ""}`;
   return `${Math.floor(sec / 86400)} 天`;
 }
 export function fmtProgress(ms: number): string {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${pad(s % 60)}`;
 }
-export const MODE_LABEL: Record<number, string> = { 1: "滚动", 2: "滚动", 3: "滚动", 4: "底部", 5: "顶部", 6: "逆向", 7: "高级", 8: "代码", 9: "BAS" };
+export const MODE_LABEL: Record<number, string> = {
+  1: "滚动",
+  2: "滚动",
+  3: "滚动",
+  4: "底部",
+  5: "顶部",
+  6: "逆向",
+  7: "高级",
+  8: "代码",
+  9: "BAS",
+};
 export const hexColor = (c: number) => `#${(c & 0xffffff).toString(16).padStart(6, "0")}`;

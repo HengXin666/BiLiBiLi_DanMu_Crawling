@@ -12,11 +12,14 @@
     "build:pages": "pnpm --filter @bdc/web build:workflow",
     "start": "node apps/server/dist/server.js",
     "test": "pnpm --filter @bdc/core test",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "format": "prettier --write \"packages/*/src/**/*.ts\" \"packages/*/test/**/*.ts\" \"apps/*/src/**/*.{ts,tsx}\"",
+    "format:check": "prettier --check \"packages/*/src/**/*.ts\" \"packages/*/test/**/*.ts\" \"apps/*/src/**/*.{ts,tsx}\""
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
     "esbuild": "^0.25.12",
+    "prettier": "3.6.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   }

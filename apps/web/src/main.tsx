@@ -11,7 +11,13 @@ createRoot(document.getElementById("root")!).render(
     <ThemeProvider defaultMode="system">
       <MotionProvider>
         <TooltipProvider delayDuration={200}>
-          <Suspense fallback={<div className="grid h-full place-items-center"><Spin /></div>}>
+          <Suspense
+            fallback={
+              <div className="grid h-full place-items-center">
+                <Spin />
+              </div>
+            }
+          >
             {__BDC_MODE__ === "workflow" ? <WorkflowApp /> : <LocalApp />}
           </Suspense>
           <Toaster position="bottom-right" richColors />

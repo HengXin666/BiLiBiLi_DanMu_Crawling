@@ -10,7 +10,9 @@ export type ServerEvent =
   | { type: "progress"; taskId: string; label: string; ratio: number };
 
 class Hub extends EventEmitter {
-  emitEvent(e: ServerEvent) { this.emit("event", e); }
+  emitEvent(e: ServerEvent) {
+    this.emit("event", e);
+  }
 }
 export const hub = new Hub();
 hub.setMaxListeners(100);

@@ -1,7 +1,14 @@
 /** 本地版 (Docker / 自部署) 后端接口 */
 export const TOKEN_KEY = "bdc-token";
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly kind?: string, readonly needToken?: boolean) { super(message); }
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly kind?: string,
+    readonly needToken?: boolean,
+  ) {
+    super(message);
+  }
 }
 
 export function headers(): Record<string, string> {

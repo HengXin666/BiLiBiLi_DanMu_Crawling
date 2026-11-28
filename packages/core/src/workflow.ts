@@ -16,11 +16,23 @@ export interface WorkflowRequest {
   requestId?: string;
 }
 
-export const MODE_TEXT: Record<Mode, string> = { history: "历史全量", "history+monitor": "历史 + 实时监听", monitor: "仅实时监听" };
+export const MODE_TEXT: Record<Mode, string> = {
+  history: "历史全量",
+  "history+monitor": "历史 + 实时监听",
+  monitor: "仅实时监听",
+};
 export const LOGIN_TEXT: Record<Login, string> = { qr: "扫码登录 (推荐)", none: "不登录 (只能抓实时弹幕池)" };
-export const NOTIFY_TEXT: Record<Notify, string> = { done: "完成和出错时", deleted: "检测到弹幕被删除时立即通知", digest: "每日摘要", quiet: "只在完成时" };
+export const NOTIFY_TEXT: Record<Notify, string> = {
+  done: "完成和出错时",
+  deleted: "检测到弹幕被删除时立即通知",
+  digest: "每日摘要",
+  quiet: "只在完成时",
+};
 
-const rev = <T extends string>(m: Record<T, string>) => (s: string) => (Object.entries(m) as [T, string][]).find(([, v]) => s.trim().startsWith(v.slice(0, 4)))?.[0];
+const rev =
+  <T extends string>(m: Record<T, string>) =>
+  (s: string) =>
+    (Object.entries(m) as [T, string][]).find(([, v]) => s.trim().startsWith(v.slice(0, 4)))?.[0];
 
 /** 解析 Issue Form 生成的 markdown */
 export function parseIssueBody(body: string): WorkflowRequest {
@@ -61,11 +73,30 @@ export function newIssueUrl(repo: string, r: WorkflowRequest): string {
   return `https://github.com/${repo}/issues/new?${q}`;
 }
 
-export type Phase = "queued" | "login" | "resolving" | "crawling" | "packing" | "done" | "monitoring" | "failed" | "stopped" | "continuing";
+export type Phase =
+  | "queued"
+  | "login"
+  | "resolving"
+  | "crawling"
+  | "packing"
+  | "done"
+  | "monitoring"
+  | "failed"
+  | "stopped"
+  | "continuing";
 
 export interface ItemStatus {
-  cid: number; title: string; total: number; advanced: number; deleted: number; biliCount?: number;
-  phase: string; cursor?: string | null; ratio: number; requests?: number; error?: string;
+  cid: number;
+  title: string;
+  total: number;
+  advanced: number;
+  deleted: number;
+  biliCount?: number;
+  phase: string;
+  cursor?: string | null;
+  ratio: number;
+  requests?: number;
+  error?: string;
 }
 
 export interface Status {
@@ -93,5 +124,9 @@ export function encodeStatus(s: Status): string {
 export function decodeStatus(body: string): Status | null {
   const m = body.match(new RegExp(`<!-- ${STATUS_MARK} (\\{.*?\\}) -->`, "s"));
   if (!m) return null;
-  try { return JSON.parse(m[1]); } catch { return null; }
+  try {
+    return JSON.parse(m[1]);
+  } catch {
+    return null;
+  }
 }

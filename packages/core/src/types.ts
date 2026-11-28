@@ -32,12 +32,12 @@ export const SOURCE_LABEL: Record<number, string> = { 1: "BAS专包", 2: "历史
 
 export interface VideoItem {
   cid: number;
-  title: string;          // 分P/单集标题
+  title: string; // 分P/单集标题
   bvid?: string;
   aid?: number;
   page?: number;
-  duration?: number;      // 秒
-  videoTitle?: string;    // 所属稿件标题
+  duration?: number; // 秒
+  videoTitle?: string; // 所属稿件标题
   cover?: string;
   epId?: number;
   /** 发布时间 unix 秒 */
@@ -101,16 +101,26 @@ export interface MonitorState {
   lastMissing: number;
   error?: { kind: string; message: string };
   /** 智能间隔的学习状态 */
-  model?: import("./planner.ts").RateModel;
+  model?: import("./crawl/planner.ts").RateModel;
   /** 上次规划的原因 / 预测到达率 (条/小时) */
   planReason?: string;
   planRate?: number;
 }
 
 export const defaultHistoryState = (range: [number, number] = [0, 0]): HistoryState => ({
-  range, cursor: null, phase: "idle", completedOnce: false, requests: 0,
+  range,
+  cursor: null,
+  phase: "idle",
+  completedOnce: false,
+  requests: 0,
 });
 
 export const defaultMonitorState = (interval = 600): MonitorState => ({
-  enabled: false, interval, minInterval: 120, maxInterval: 24 * 3600, rounds: 0, lastAdded: 0, lastMissing: 0,
+  enabled: false,
+  interval,
+  minInterval: 120,
+  maxInterval: 24 * 3600,
+  rounds: 0,
+  lastAdded: 0,
+  lastMissing: 0,
 });

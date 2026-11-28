@@ -8,7 +8,10 @@ const STACK = [
   ["工作流版", "GitHub Pages + Issue Forms + GitHub Actions"],
 ];
 const LOG = [
-  ["3.0 α", "TS 重写; 一体化 Docker; Issue 工作流版; 实时监听与删除检测; 订阅 UP 主 / 合集 / 收藏夹; 智能间隔与请求预算; 新 UI"],
+  [
+    "3.0 α",
+    "TS 重写; 一体化 Docker; Issue 工作流版; 实时监听与删除检测; 订阅 UP 主 / 合集 / 收藏夹; 智能间隔与请求预算; 新 UI",
+  ],
   ["2.x", "Python FastAPI + Next.js; 多 Cookie; 番剧 / 多P (保留在 legacy/)"],
   ["1.x", "命令行版后向爬取 (思路受 BiliPlus 启发)"],
 ];
@@ -22,34 +25,68 @@ export default function About({ mode }: { mode: "local" | "workflow" }) {
           <img src="./icon-192.png" alt="" className="size-16 md:size-20" />
           <div className="text-2xl font-bold tracking-tight text-neutral-900 md:text-4xl">弹幕守护</div>
           <div className="text-sm text-neutral-600 md:text-base">BiLiBiLi 历史 & 实时弹幕</div>
-          <div className="flex flex-wrap gap-2"><Badge className="bg-[#00a1d6] text-white">v3.0 α</Badge><Badge variant="outline" className="border-neutral-300 text-neutral-700">{mode === "local" ? "本地版" : "工作流版"}</Badge></div>
+          <div className="flex flex-wrap gap-2">
+            <Badge className="bg-[#00a1d6] text-white">v3.0 α</Badge>
+            <Badge variant="outline" className="border-neutral-300 text-neutral-700">
+              {mode === "local" ? "本地版" : "工作流版"}
+            </Badge>
+          </div>
         </div>
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
-          <CardHeader><CardTitle>项目</CardTitle></CardHeader>
+          <CardHeader>
+            <CardTitle>项目</CardTitle>
+          </CardHeader>
           <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
             <p>把每一条 B 站弹幕, 在被刷掉之前留下来. 后向爬取拿全历史, 实时监听守住新弹幕, B 站删除的本地依然保留.</p>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" asChild><a href={`https://github.com/${__BDC_REPO__}`} target="_blank" rel="noreferrer"><Github className="size-4" />源码</a></Button>
-              <Button size="sm" variant="outline" asChild><a href={`https://github.com/${__BDC_REPO__}/issues`} target="_blank" rel="noreferrer">反馈问题</a></Button>
+              <Button size="sm" variant="outline" asChild>
+                <a href={`https://github.com/${__BDC_REPO__}`} target="_blank" rel="noreferrer">
+                  <Github className="size-4" />
+                  源码
+                </a>
+              </Button>
+              <Button size="sm" variant="outline" asChild>
+                <a href={`https://github.com/${__BDC_REPO__}/issues`} target="_blank" rel="noreferrer">
+                  反馈问题
+                </a>
+              </Button>
             </div>
           </CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle>技术栈</CardTitle></CardHeader>
+          <CardHeader>
+            <CardTitle>技术栈</CardTitle>
+          </CardHeader>
           <CardContent className="space-y-2 text-sm">
-            {STACK.map(([k, v]) => <div key={k} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2"><span className="font-medium">{k}</span><span className="text-muted-foreground">{v}</span></div>)}
+            {STACK.map(([k, v]) => (
+              <div key={k} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2">
+                <span className="font-medium">{k}</span>
+                <span className="text-muted-foreground">{v}</span>
+              </div>
+            ))}
           </CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle>版本</CardTitle></CardHeader>
+          <CardHeader>
+            <CardTitle>版本</CardTitle>
+          </CardHeader>
           <CardContent className="space-y-2 text-sm">
-            {LOG.map(([k, v]) => <div key={k} className="grid grid-cols-[4rem_minmax(0,1fr)] gap-2"><Badge variant="secondary" className="h-fit">{k}</Badge><span className="text-muted-foreground">{v}</span></div>)}
+            {LOG.map(([k, v]) => (
+              <div key={k} className="grid grid-cols-[4rem_minmax(0,1fr)] gap-2">
+                <Badge variant="secondary" className="h-fit">
+                  {k}
+                </Badge>
+                <span className="text-muted-foreground">{v}</span>
+              </div>
+            ))}
           </CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle>致谢与许可</CardTitle></CardHeader>
+          <CardHeader>
+            <CardTitle>致谢与许可</CardTitle>
+          </CardHeader>
           <CardContent className="space-y-2 text-sm leading-6 text-muted-foreground">
             <p>接口参考 bilibili-API-collect; 后向爬取思路受 BiliPlus 全弹幕下载器启发; 界面基于 HX-UI.</p>
             <p>不允许商用; 产生不良后果与作者无关; 转载请标明出处.</p>

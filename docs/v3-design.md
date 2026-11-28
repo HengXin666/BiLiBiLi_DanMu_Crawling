@@ -6,7 +6,7 @@
 |---|---|
 | 不影响远程主分支和部署 | 只在本地 `main-2.0` 提交, 不 push. 新 workflow 只响应 issues / issue_comment / schedule / 手动, 且 issues/schedule 只在默认分支生效; `deploy.yaml` 未改动 |
 | 爬取思路正确且最省请求 | `packages/core/src/history.ts`. 用 "弹幕池模型" 做了模拟测试: 4 组随机视频 (900 天, 池容量 40, 有爆发日与空档), 拿到的弹幕 = 所有日期快照并集 (理论上限), 请求 169–181 次 (按天需要 ~900 次) |
-| 多P / 收藏夹 / 合集 等一键解析 | `packages/core/src/resolver.ts`: 视频(含所属合集)、多P、合集(season)、系列(series)、收藏夹、番剧/影视(含 PV 等 section)、课程、b23 短链、cid; 支持多行批量 |
+| 多P / 收藏夹 / 合集 等一键解析 | `packages/core/src/resolve/`: 视频(含所属合集)、多P、合集(season)、系列(series)、收藏夹、番剧/影视(含 PV 等 section)、课程、b23 短链、cid; 支持多行批量 |
 | 实时弹幕 (监听) | `packages/core/src/realtime.ts` + 服务端调度: 自适应间隔, 每轮对账识别删除 |
 | 一体化 Docker | 单镜像 (`Dockerfile`): Node 后端 + 内置前端配置页, 单端口 28299, 数据 `/data/bdc.sqlite` |
 | 纯前端 → 工作流模式 | 前端 (GitHub Pages, `build:workflow`) 只生成预填 Issue; `bdc-crawl.yml` 在 Actions 中扫码登录/解析/爬取/打包/通知; `bdc-monitor.yml` 定时监听 |
@@ -46,3 +46,11 @@
 - **订阅**: UP 主 (`x/space/arc/list`, 无需 WBI; 失败退回 WBI 签名接口) / 合集 / 系列 / 收藏夹 / 番剧 / 单视频 (新分P). 默认每天一次; "只跟踪新发" 首次只建基线 (UP 主只拉列表, 不展开). UP 主订阅对近 30 天的视频额外检查补发分P. 关注列表 `x/relation/followings` 需本人账号.
 - **全部暂停 / 恢复**: 冻结历史队列、监听与订阅; 恢复时历史按原样重排, 到期监听打散.
 - **旧数据回填**: 从 2.x 日志恢复每一步爬取记录; 用目录名 av 号 / BV / 标题搜索 (WBI) 找到 cid 对应的分P, 补全封面 / BV / 时长 / 发布时间. 实测 14/14 个旧任务补全. 找不到的可以在任务详情里贴链接手动关联.
+
+## 代码组织 (2026-11-28)
+
+- `packages/core/src`: `bili/` (client / errors / pool / proto / wbi / md5) · `resolve/` (parse / resolver / up) · `crawl/` (history / realtime / planner) · `data/` (store / memstore / export) · `types.ts` `time.ts` `workflow.ts`
+- `apps/server/src`: `api/` (按领域拆分的路由) · `engine/` (index 与 accounts / history / monitor / tasks / stats / subs) · `store/` (db / legacy / backfill)
+- `apps/action/src`: `commands/` (每个子命令一个文件) · `shared/` (state / session)
+- `apps/web/src/pages/local/task-detail/`: 任务详情按标签页拆分
+- 约定: Prettier (printWidth 120) 格式化后单文件 ≤ 500 行; 注释只写 "为什么", 不复述代码. `pnpm format` / `pnpm format:check`.
