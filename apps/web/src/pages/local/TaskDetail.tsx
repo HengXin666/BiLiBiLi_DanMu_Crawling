@@ -264,7 +264,7 @@ function MonitorTab({ an, t }: { an: Analytics | null; t: any }) {
       </div>
       {t.monitor.error && <Alert variant="warning"><AlertTitle>上一轮出错: {t.monitor.error.message}</AlertTitle><AlertDescription>会自动退避重试.</AlertDescription></Alert>}
       <div className="grid gap-4 lg:grid-cols-2">
-        <ChartCard title="每轮新增 / 被删除" desc="实时池每次只返回一部分, 所以按每轮的返回率做序贯检验: 连续缺席到 '仍存在' 的概率低于十万分之一才判定消失; 比分段内现存最早的弹幕还新的算被删除">
+        <ChartCard title="每轮新增 / 被删除" desc="实时池每次只返回一部分, 所以按每轮的返回率做序贯检验: 连续缺席到 '仍存在' 的概率低于十万分之一且连续缺席至少 4 轮才判定消失; 比分段内现存最早的弹幕还新的算被删除">
           {data.length ? <BarCompare data={data} x="at" series={[{ key: "added", label: "新增" }, { key: "deleted", label: "被删除", color: "var(--destructive)" }]} height={240} /> : <Pending />}
         </ChartCard>
         <ChartCard title="本地 vs B 站显示总数" desc="本地数超过 B 站显示, 多出来的就是被删掉/挤掉但我们留下的">

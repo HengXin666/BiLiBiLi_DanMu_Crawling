@@ -116,7 +116,7 @@ export class SqliteStore implements DanmakuStore {
    * 所以 "这轮没看到" 不等于被删除. 做法 (序贯检验):
    *   每轮先估计这个分段的 "召回率" r = 本轮看到的已知存活弹幕 / 已知存活弹幕;
    *   一条弹幕若仍存在, 某轮恰好没被返回的概率约为 (1 - r). 连续缺席时把 log(1 - r) 累加,
-   *   累计概率低于 1e-5 才判定消失 (不抽样的分段 2 轮即可确认, 抽样一半的分段要 ~17 轮).
+   *   累计概率低于 1e-5 且至少连续缺席 4 轮才判定消失 (单轮返回率按最多 95% 计; 不抽样的分段 4 轮确认, 抽样一半的要 ~17 轮).
    *   再按发送时间区分: 比本轮分段里现存最早的弹幕还新 -> 删除/屏蔽; 否则 -> 可能是池满被挤出.
    */
   realtimeReconcile(cid: number, fromMs: number, toMs: number, present: Danmaku[], roundAt: number, prevRoundAt: number | null): MissingResult {
@@ -130,12 +130,12 @@ export class SqliteStore implements DanmakuStore {
         if (alive.length) {
           let hit = 0;
           for (const a of alive) if (ids.has(a.id)) hit++;
-          const r = Math.min(0.999, hit / alive.length);
+          const r = Math.min(0.95, hit / alive.length);
           const step = Math.log(1 - r);
           for (const a of alive) {
             if (ids.has(a.id)) continue;
             const lp = a.rt_lp + step;
-            if (lp < LOG_CONFIRM) {
+            if (lp < LOG_CONFIRM && a.rt_miss + 1 >= MIN_MISSES) {
               const kind = a.ctime > oldest ? 1 : 2;
               const ch = this.markMissing.run(roundAt, kind, a.rt_miss + 1, lp, cid, a.id);
               if (Number(ch.changes)) kind === 1 ? res.deleted++ : res.evicted++;
@@ -156,6 +156,8 @@ export class SqliteStore implements DanmakuStore {
 
 /** 累计 "仍存在却一直没被返回" 的概率低于 1e-5 才判定消失 */
 const LOG_CONFIRM = Math.log(1e-5);
+/** 即使返回率很高, "全量" 响应也会偶尔漏掉个别弹幕, 所以至少连续缺席这么多轮 */
+const MIN_MISSES = 4;
 
 export interface DmRow {
   id: string; progress: number; mode: number; fontsize: number; color: number; midHash: string; content: string; ctime: number;

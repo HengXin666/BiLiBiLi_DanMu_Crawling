@@ -31,11 +31,11 @@ export class MemoryStore implements DanmakuStore {
     if (prevRoundAt !== null && present.length) {
       const alive = [...m.values()].filter((r) => r.rtSeen !== null && !r.missingSince && r.progress >= fromMs && r.progress < toMs);
       if (alive.length) {
-        const rr = Math.min(0.999, alive.filter((a) => ids.has(a.id)).length / alive.length);
+        const rr = Math.min(0.95, alive.filter((a) => ids.has(a.id)).length / alive.length);
         for (const r of alive) {
           if (ids.has(r.id)) continue;
           r.miss++; r.lp += Math.log(1 - rr);
-          if (r.lp >= Math.log(1e-5)) continue;
+          if (r.lp >= Math.log(1e-5) || r.miss < 4) continue;
           r.missingSince = roundAt;
           if (r.ctime > oldest) res.deleted++; else res.evicted++;
         }
