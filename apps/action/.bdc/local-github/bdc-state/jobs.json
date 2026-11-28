@@ -1,0 +1,18 @@
+{
+ "v": 1,
+ "jobs": {
+  "jmx0a6s1s": {
+   "id": "jmx0a6s1s",
+   "title": "你再胡也得问过吃了蛋白粉的信念者娑娜 (1P)",
+   "mode": "monitor",
+   "status": "monitoring",
+   "message": "历史已完成, 已建立实时监听基线",
+   "nextAt": 1795863935,
+   "items": 1,
+   "danmaku": 61,
+   "deleted": 0,
+   "createdAt": 1795862539648,
+   "updatedAt": 1795862542656
+  }
+ }
+}

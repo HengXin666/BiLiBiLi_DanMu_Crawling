@@ -5,12 +5,12 @@ const STACK = [
   ["爬虫核心", "TypeScript, 浏览器 / Node / Actions 共用 (protobuf 解码、后向爬取、实时监听、智能间隔)"],
   ["本地版后端", "Node 22+ · Hono · node:sqlite · SSE"],
   ["界面", "React 19 · HX-UI 2.6.0 (锁定版本) · Tailwind v4"],
-  ["工作流版", "GitHub Pages + Issue Forms + GitHub Actions"],
+  ["工作流版", "GitHub Pages (纯前端) + 你 Fork 仓库里的 GitHub Actions"],
 ];
 const LOG = [
   [
     "3.0 α",
-    "TS 重写; 一体化 Docker; Issue 工作流版; 实时监听与删除检测; 订阅 UP 主 / 合集 / 收藏夹; 智能间隔与请求预算; 新 UI",
+    "TS 重写; 一体化 Docker; 工作流版 (Fork + Actions); 实时监听与删除检测; 订阅 UP 主 / 合集 / 收藏夹; 智能间隔与请求预算; 新 UI",
   ],
   ["2.x", "Python FastAPI + Next.js; 多 Cookie; 番剧 / 多P (保留在 legacy/)"],
   ["1.x", "命令行版后向爬取 (思路受 BiliPlus 启发)"],

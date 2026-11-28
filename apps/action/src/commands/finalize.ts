@@ -1,42 +1,41 @@
-import { decodeStatus } from "@bdc/core";
-import { renderStatus, renderSummary } from "../render.ts";
-import { gh, loadState, saveState, issueNumber } from "../shared/state.ts";
+import { join } from "node:path";
+import { openDb } from "../../../server/src/store/db.ts";
+import { summary } from "../gh.ts";
+import { renderSummary } from "../render.ts";
+import { totals } from "../shared/session.ts";
+import { STATE_DIR, gh, loadState, runId, runUrl, saveState, updateJob } from "../shared/state.ts";
 
+/** 写运行摘要, 更新 jobs.json, 需要时派发续跑 / 开提醒 Issue */
 export async function finalize() {
-  const n = issueNumber();
   const st = loadState();
-  if (!st || !st.statusCommentId) return;
-  const comments = await gh.comments(n);
-  const c = comments.find((x) => x.id === st.statusCommentId);
-  const s = c ? decodeStatus(c.body) : null;
-  if (!s) return;
-  const url = process.env.ARTIFACT_URL;
-  if (url) {
-    s.resultUrl = url;
-    s.resultAt = Date.now();
-  }
-  const finished = process.env.RUN_FINISHED !== "false";
-  if (!finished) {
-    s.updatedAt = Date.now();
-    await gh.editComment(st.statusCommentId, renderStatus(s, undefined, st.author));
-    if (!gh.local)
-      await gh.dispatch(process.env.BDC_WORKFLOW_FILE ?? "bdc-crawl.yml", process.env.GITHUB_REF_NAME ?? "main", {
-        issue: String(n),
-      });
-    return;
-  }
-  if (s.phase === "packing") ((s.phase = "done"), (s.message = "全部完成"));
-  s.updatedAt = Date.now();
-  await gh.editComment(st.statusCommentId, renderStatus(s, undefined, st.author));
-  if ((s.phase === "done" || s.phase === "monitoring") && !st.summarySent) {
-    await gh.comment(n, renderSummary(s, st.author));
-    st.summarySent = true;
+  if (!st) return;
+  const db = openDb(join(STATE_DIR, "bdc.sqlite"));
+  const resultUrl = process.env.ARTIFACT_URL || undefined;
+  const md = renderSummary(st, db, { resultUrl, runUrl });
+  if (process.env.BDC_PHASE !== "monitor" || resultUrl) summary(md);
+  const t = totals(db, st.items);
+  const nextAt = st.status === "monitoring" ? Math.min(...st.items.map((i) => i.nextRoundAt ?? Infinity)) : undefined;
+  await updateJob(st.id, (old) => ({
+    id: st.id,
+    title: st.title,
+    mode: st.request.mode,
+    status: st.status,
+    message: st.message,
+    stateRun: runId || old?.stateRun,
+    lastRun: runId || old?.lastRun,
+    nextAt: Number.isFinite(nextAt) ? nextAt : undefined,
+    items: st.items.length,
+    danmaku: t.danmaku,
+    deleted: t.deleted,
+    createdAt: old?.createdAt ?? st.createdAt,
+    updatedAt: Date.now(),
+  }));
+  if (st.status === "continuing")
+    await gh.dispatch("bdc-crawl.yml", process.env.GITHUB_REF_NAME ?? "main", { request: "resume", resume: st.id });
+  if (st.request.notify && !st.notified && ["done", "failed", "monitoring"].includes(st.status)) {
+    await gh.notify(`[弹幕] ${st.title}`, md);
+    st.notified = true;
     saveState(st);
-    if (s.phase === "done") {
-      await gh.setPhaseLabel(n, "bdc:done");
-      await gh.updateIssue(n, { state: "closed", state_reason: "completed" });
-    } else await gh.setPhaseLabel(n, "bdc:done");
   }
+  db.close();
 }
-
-/** 定时监听: 列出需要处理的 Issue */

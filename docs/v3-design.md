@@ -54,3 +54,12 @@
 - `apps/action/src`: `commands/` (每个子命令一个文件) · `shared/` (state / session)
 - `apps/web/src/pages/local/task-detail/`: 任务详情按标签页拆分
 - 约定: Prettier (printWidth 120) 格式化后单文件 ≤ 500 行; 注释只写 "为什么", 不复述代码. `pnpm format` / `pnpm format:check`.
+
+## 工作流版改为 Fork + workflow_dispatch (2026-11-28)
+
+- 不再用主仓库的 Issue: 用户在自己 Fork 的仓库 Run workflow, 第一栏填请求码 (`bdc1:` + base64url JSON) 或直接贴链接.
+- 浏览器无法调用 B 站登录接口 (CORS), 所以二维码由 runner 生成并打印在运行日志里; 不需要 PAT, 也没有中转服务器.
+- 状态: runner 把每个任务写到孤立分支 `bdc-state` 的 `jobs.json` (GITHUB_TOKEN, contents: write); 前端用公开接口 + ETag 读取.
+- 登录凭证只在设置了 `BDC_STATE_KEY` 时以 AES-256-GCM 加密存进 state artifact (公开仓库的 artifact 任何登录用户都能下载, 所以绝不明文保存).
+- 定时监听只处理 10 分钟内到期的任务, 用登录态请求实时池 (匿名只返回一小部分).
+- 通知: GitHub 自带的 Actions 运行通知; 可选在用户自己的仓库开提醒 Issue.

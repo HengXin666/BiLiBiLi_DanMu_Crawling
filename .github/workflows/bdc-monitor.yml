@@ -1,5 +1,5 @@
-# 工作流模式的实时监听: 定时唤醒, 对打了 bdc:monitor 标签的 Issue 各 "听" 几分钟.
-# 注意: GitHub 的定时任务在仓库 60 天无活动后会被暂停; 高峰期可能延迟几分钟.
+# 工作流版的实时监听: 每 10 分钟唤醒一次, 只处理到期的任务 (jobs.json 在 bdc-state 分支).
+# 注意: Fork 的定时任务需要先在 Actions 页面启用; 仓库 60 天没有活动 GitHub 会自动停用定时任务.
 name: 弹幕实时监听
 
 on:
@@ -8,13 +8,9 @@ on:
   workflow_dispatch:
 
 permissions:
-  issues: write
+  contents: write
   actions: read
-  contents: read
-
-concurrency:
-  group: bdc-monitor
-  cancel-in-progress: false
+  issues: write
 
 jobs:
   plan:
@@ -26,10 +22,13 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: corepack enable && pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
+      - run: pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
       - id: plan
         run: node apps/action/dist/main.js plan
 
@@ -38,41 +37,50 @@ jobs:
     if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: bdc-${{ matrix.id }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 10
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      BDC_ISSUE: ${{ matrix.issue }}
+      BDC_STATE_KEY: ${{ secrets.BDC_STATE_KEY }}
+      BDC_PHASE: monitor
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: corepack enable && pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
+      - run: pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
       - uses: actions/download-artifact@v4
         with:
-          name: bdc-state-${{ matrix.issue }}
+          name: bdc-state-${{ matrix.id }}
           run-id: ${{ matrix.run }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .bdc/state
       - id: run
         run: node apps/action/dist/main.js monitor
-      - uses: actions/upload-artifact@v4
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: bdc-state-${{ matrix.issue }}
+          name: bdc-state-${{ matrix.id }}
           path: .bdc/state
           retention-days: 30
           include-hidden-files: true
+          overwrite: true
       - id: result
         if: steps.run.outputs.has_results == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: bdc-result-${{ matrix.issue }}-${{ github.run_id }}
+          name: 弹幕-${{ matrix.id }}-${{ github.run_number }}-${{ strategy.job-index }}
           path: .bdc/out
-          retention-days: 7
-      - if: steps.result.outputs.artifact-url != ''
+          retention-days: 30
+      - if: always()
         env:
           ARTIFACT_URL: ${{ steps.result.outputs.artifact-url }}
         run: node apps/action/dist/main.js finalize

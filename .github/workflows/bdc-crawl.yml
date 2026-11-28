@@ -1,75 +1,85 @@
-# 工作流模式: 由 Issue 触发的弹幕抓取. 只响应 issues / issue_comment / 手动续跑, 不会因 push 运行.
-# 可选仓库 Secret: BDC_STATE_KEY (任意长字符串) -> 续跑时加密保存登录凭证, 不设则续跑需要重新扫码.
-name: 弹幕抓取 (Issue)
+# 工作流版: 在你自己 Fork 的仓库里手动运行 (Actions → 弹幕抓取 → Run workflow). 不会因 push 触发.
+# 推荐设置仓库 Secret BDC_STATE_KEY (任意长随机字符串): 加密保存 B 站登录, 续跑和实时监听不用再扫码.
+name: 弹幕抓取
 
 on:
-  issues:
-    types: [opened, reopened]
-  issue_comment:
-    types: [created]
   workflow_dispatch:
     inputs:
-      issue:
-        description: Issue 编号 (续跑)
+      request:
+        description: "链接 (多个用空格分隔) 或前端生成的请求码 bdc1:… ; 停止监听填 stop:任务ID"
         required: true
+      mode:
+        description: "模式 (填了请求码时以请求码为准)"
+        type: choice
+        options: [history+monitor, history, monitor]
+        default: history+monitor
+      range:
+        description: "可选, 历史区间, 如 2024-01-01~2024-12-31"
+        required: false
+      notify:
+        description: "完成后在本仓库开一个 Issue 提醒我 (需要仓库开启 Issues)"
+        type: boolean
+        default: false
+      resume:
+        description: "续跑用, 自动填写, 请留空"
+        required: false
 
 permissions:
-  issues: write
+  contents: write
   actions: write
-  contents: read
+  issues: write
 
 concurrency:
-  group: bdc-${{ github.event.issue.number || inputs.issue }}
+  group: bdc-${{ inputs.resume || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   crawl:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'issues' && (startsWith(github.event.issue.title, '[弹幕]') || contains(github.event.issue.labels.*.name, 'bdc'))) ||
-      (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/') && contains(github.event.issue.labels.*.name, 'bdc'))
     runs-on: ubuntu-latest
     timeout-minutes: 345
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BDC_STATE_KEY: ${{ secrets.BDC_STATE_KEY }}
-      BDC_ISSUE: ${{ github.event.issue.number || inputs.issue }}
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: corepack enable && pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
+      - run: pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
       - id: prep
         run: node apps/action/dist/main.js prepare
-      - if: steps.prep.outputs.proceed == 'true' && steps.prep.outputs.state_run_id != ''
+      - if: steps.prep.outputs.state_run_id != ''
         uses: actions/download-artifact@v4
         with:
-          name: bdc-state-${{ env.BDC_ISSUE }}
+          name: bdc-state-${{ steps.prep.outputs.id }}
           run-id: ${{ steps.prep.outputs.state_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .bdc/state
       - id: run
-        if: steps.prep.outputs.proceed == 'true'
+        name: 运行 (需要登录时二维码在这一步的日志里)
         env:
+          BDC_JOB_ID: ${{ steps.prep.outputs.id }}
           BDC_COMMAND: ${{ steps.prep.outputs.command }}
         run: node apps/action/dist/main.js run
-      - if: steps.prep.outputs.proceed == 'true' && always()
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bdc-state-${{ env.BDC_ISSUE }}
+          name: bdc-state-${{ steps.prep.outputs.id }}
           path: .bdc/state
           retention-days: 30
           include-hidden-files: true
+          overwrite: true
       - id: result
         if: steps.run.outputs.has_results == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: bdc-result-${{ env.BDC_ISSUE }}-${{ github.run_id }}
+          name: 弹幕-${{ steps.prep.outputs.id }}-${{ github.run_number }}
           path: .bdc/out
           retention-days: 30
-      - if: steps.prep.outputs.proceed == 'true' && always()
+      - if: always()
         env:
           ARTIFACT_URL: ${{ steps.result.outputs.artifact-url }}
-          RUN_FINISHED: ${{ steps.run.outputs.finished }}
         run: node apps/action/dist/main.js finalize

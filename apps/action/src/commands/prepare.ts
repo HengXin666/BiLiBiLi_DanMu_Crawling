@@ -1,35 +1,18 @@
-import { setOutput } from "../gh.ts";
-import { gh, event, issueNumber } from "../shared/state.ts";
+import { inputs, setOutput } from "../gh.ts";
+import { gh, runId } from "../shared/state.ts";
 
-export async function prepare() {
-  const ev = event();
-  const n = issueNumber();
-  setOutput("issue", String(n));
-  // 评论触发: 只响应 issue 作者或仓库成员的命令
-  if (process.env.GITHUB_EVENT_NAME === "issue_comment") {
-    const body: string = ev.comment?.body ?? "";
-    const assoc: string = ev.comment?.author_association ?? "";
-    const isAuthor = ev.comment?.user?.login === ev.issue?.user?.login;
-    const cmd = body.trim().match(/^\/(retry|stop|status|export)\b/)?.[1];
-    if (
-      !cmd ||
-      ev.comment?.user?.type === "Bot" ||
-      !(isAuthor || ["OWNER", "MEMBER", "COLLABORATOR"].includes(assoc))
-    ) {
-      setOutput("proceed", "false");
-      return;
-    }
-    setOutput("command", cmd);
-  }
-  if (
-    process.env.GITHUB_EVENT_NAME === "issues" &&
-    !(ev.issue?.title ?? "").startsWith("[弹幕]") &&
-    !ev.issue?.labels?.some((l: any) => l.name === "bdc")
-  ) {
-    setOutput("proceed", "false");
-    return;
-  }
-  const run = await gh.latestArtifactRun(`bdc-state-${n}`).catch(() => null);
-  setOutput("state_run_id", run ? String(run) : "");
-  setOutput("proceed", "true");
+/** 决定这次运行的任务 id 和命令, 找到上一次的 state artifact */
+export async function prepare(): Promise<{ id: string; command: string; stateRun: number | null }> {
+  const inp = inputs();
+  const raw = (inp.request ?? "").trim();
+  let id = (inp.resume ?? "").trim();
+  let command = id ? "resume" : "run";
+  const stop = raw.match(/^stop:\s*([\w-]+)$/i);
+  if (stop) ((id = stop[1]), (command = "stop"));
+  if (!id) id = `j${runId || Date.now().toString(36)}`;
+  const stateRun = command === "run" ? null : await gh.latestArtifactRun(`bdc-state-${id}`);
+  setOutput("id", id);
+  setOutput("command", command);
+  setOutput("state_run_id", stateRun ? String(stateRun) : "");
+  return { id, command, stateRun };
 }

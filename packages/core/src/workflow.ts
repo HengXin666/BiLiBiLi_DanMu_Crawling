@@ -1,132 +1,107 @@
-/** Issue 工作流的协议: 前端 / Actions 共用. 前端只依赖这个文件里的纯函数. */
-
-export const STATUS_MARK = "bdc:status";
-export const REQ_MARK = "bdc-req";
+/**
+ * 工作流版协议: 用户在自己 Fork 的仓库里手动运行 (workflow_dispatch), 不用 Issue.
+ * 前端只负责生成 "请求码", runner 把每个任务的状态写到 bdc-state 分支的 jobs.json, 前端读它展示进度.
+ */
 
 export type Mode = "history" | "history+monitor" | "monitor";
-export type Login = "qr" | "none";
-export type Notify = "done" | "digest" | "deleted" | "quiet";
-
-export interface WorkflowRequest {
-  links: string;
-  mode: Mode;
-  login: Login;
-  notify: Notify;
-  range?: [string, string] | null;
-  requestId?: string;
-}
 
 export const MODE_TEXT: Record<Mode, string> = {
-  history: "历史全量",
   "history+monitor": "历史 + 实时监听",
-  monitor: "仅实时监听",
-};
-export const LOGIN_TEXT: Record<Login, string> = { qr: "扫码登录 (推荐)", none: "不登录 (只能抓实时弹幕池)" };
-export const NOTIFY_TEXT: Record<Notify, string> = {
-  done: "完成和出错时",
-  deleted: "检测到弹幕被删除时立即通知",
-  digest: "每日摘要",
-  quiet: "只在完成时",
+  history: "只爬历史",
+  monitor: "只实时监听",
 };
 
-const rev =
-  <T extends string>(m: Record<T, string>) =>
-  (s: string) =>
-    (Object.entries(m) as [T, string][]).find(([, v]) => s.trim().startsWith(v.slice(0, 4)))?.[0];
-
-/** 解析 Issue Form 生成的 markdown */
-export function parseIssueBody(body: string): WorkflowRequest {
-  const sec: Record<string, string> = {};
-  const parts = body.split(/^###\s+/m).slice(1);
-  for (const p of parts) {
-    const nl = p.indexOf("\n");
-    const k = p.slice(0, nl).trim();
-    const v = p.slice(nl + 1).trim();
-    sec[k] = v === "_No response_" ? "" : v;
-  }
-  const get = (prefix: string) => Object.entries(sec).find(([k]) => k.startsWith(prefix))?.[1] ?? "";
-  const range = get("时间范围").match(/(\d{4}-\d{2}-\d{2})\s*[~～至-]+\s*(\d{4}-\d{2}-\d{2})/);
-  return {
-    links: get("视频链接").replace(/```\w*/g, ""),
-    mode: rev(MODE_TEXT)(get("模式")) ?? "history",
-    login: rev(LOGIN_TEXT)(get("登录")) ?? "qr",
-    notify: rev(NOTIFY_TEXT)(get("通知")) ?? "done",
-    range: range ? [range[1], range[2]] : null,
-    requestId: get("请求编号").match(/[a-z0-9]{6,}/i)?.[0],
-  };
-}
-
-/** 前端: 生成预填好的 "新建 Issue" 链接 */
-export function newIssueUrl(repo: string, r: WorkflowRequest): string {
-  const first = r.links.split(/\s+/).find(Boolean) ?? "";
-  const short = first.match(/BV\w{10}|ep\d+|ss\d+|md\d+|fid=\d+|sid=\d+|lists\/\d+|cid=\d+/)?.[0] ?? "视频";
-  const q = new URLSearchParams({
-    template: "bdc-crawl.yml",
-    title: `[弹幕] ${short}${r.links.split(/\s+/).filter(Boolean).length > 1 ? " 等" : ""} · ${MODE_TEXT[r.mode]}`,
-    links: r.links,
-    mode: MODE_TEXT[r.mode],
-    login: LOGIN_TEXT[r.login],
-    notify: NOTIFY_TEXT[r.notify],
-    range: r.range ? `${r.range[0]} ~ ${r.range[1]}` : "",
-    request: r.requestId ?? "",
-  });
-  return `https://github.com/${repo}/issues/new?${q}`;
-}
-
-export type Phase =
-  | "queued"
-  | "login"
-  | "resolving"
-  | "crawling"
-  | "packing"
-  | "done"
-  | "monitoring"
-  | "failed"
-  | "stopped"
-  | "continuing";
-
-export interface ItemStatus {
-  cid: number;
-  title: string;
-  total: number;
-  advanced: number;
-  deleted: number;
-  biliCount?: number;
-  phase: string;
-  cursor?: string | null;
-  ratio: number;
-  requests?: number;
-  error?: string;
-}
-
-export interface Status {
+export interface WorkflowRequest {
   v: 1;
-  phase: Phase;
-  message: string;
-  requestId?: string;
+  links: string;
   mode: Mode;
-  startedAt: number;
-  updatedAt: number;
-  qr?: { url: string; expiresAt: number; scanned?: boolean } | null;
-  items: ItemStatus[];
-  totals: { danmaku: number; advanced: number; deleted: number };
-  runUrl?: string;
-  resultUrl?: string;
-  resultAt?: number;
-  monitor?: { rounds: number; lastRoundAt?: number; nextRunAt?: number };
-  error?: string;
-  account?: string;
+  /** 北京时间日期 YYYY-MM-DD */
+  range?: [string, string];
+  /** 完成后在自己仓库开一个 Issue 提醒 */
+  notify?: boolean;
+  title?: string;
 }
 
-export function encodeStatus(s: Status): string {
-  return `<!-- ${STATUS_MARK} ${JSON.stringify(s).replace(/--/g, "\\u002d\\u002d")} -->`;
+const PREFIX = "bdc1:";
+
+function b64url(s: string): string {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-export function decodeStatus(body: string): Status | null {
-  const m = body.match(new RegExp(`<!-- ${STATUS_MARK} (\\{.*?\\}) -->`, "s"));
-  if (!m) return null;
-  try {
-    return JSON.parse(m[1]);
-  } catch {
-    return null;
+function unb64url(s: string): string {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+}
+
+export function encodeRequest(r: WorkflowRequest): string {
+  return PREFIX + b64url(JSON.stringify(r));
+}
+
+/** 解析 Run workflow 表单里的内容: 请求码, 或直接贴的链接 (此时用表单里的其他选项) */
+export function decodeRequest(
+  text: string,
+  fallback: { mode?: string; range?: string; notify?: boolean } = {},
+): WorkflowRequest {
+  const t = text.trim();
+  if (t.startsWith(PREFIX)) {
+    const r = JSON.parse(unb64url(t.slice(PREFIX.length))) as WorkflowRequest;
+    if (r.v !== 1 || !r.links) throw new Error("请求码无效");
+    return r;
   }
+  const mode = (
+    ["history", "history+monitor", "monitor"].includes(fallback.mode ?? "") ? fallback.mode : "history"
+  ) as Mode;
+  const m = fallback.range?.match(/(\d{4}-\d{2}-\d{2})\s*[~至到-]+\s*(\d{4}-\d{2}-\d{2})/);
+  return { v: 1, links: t, mode, range: m ? [m[1], m[2]] : undefined, notify: !!fallback.notify };
 }
+
+export type JobStatus = "running" | "login" | "continuing" | "monitoring" | "done" | "failed" | "stopped";
+
+export const JOB_STATUS_TEXT: Record<JobStatus, string> = {
+  running: "爬取中",
+  login: "等待扫码",
+  continuing: "接力续跑",
+  monitoring: "实时监听中",
+  done: "已完成",
+  failed: "失败",
+  stopped: "已停止",
+};
+
+/** bdc-state 分支 jobs.json 里的一项 */
+export interface JobEntry {
+  id: string;
+  title: string;
+  mode: Mode;
+  status: JobStatus;
+  message?: string;
+  /** 最近一次上传 state artifact 的 run id */
+  stateRun?: number;
+  /** 最近一次运行 */
+  lastRun?: number;
+  /** 下一轮监听时间 (unix 秒) */
+  nextAt?: number;
+  items: number;
+  danmaku: number;
+  deleted: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface JobsFile {
+  v: 1;
+  jobs: Record<string, JobEntry>;
+}
+
+export const STATE_BRANCH = "bdc-state";
+export const JOBS_FILE = "jobs.json";
+
+/** Fork 后这些地址就是用户自己的 */
+export const forkUrls = (repo: string) => ({
+  repo: `https://github.com/${repo}`,
+  run: `https://github.com/${repo}/actions/workflows/bdc-crawl.yml`,
+  actions: `https://github.com/${repo}/actions`,
+  secrets: `https://github.com/${repo}/settings/secrets/actions/new`,
+  enable: `https://github.com/${repo}/actions`,
+});

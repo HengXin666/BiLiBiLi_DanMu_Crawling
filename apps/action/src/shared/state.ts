@@ -1,9 +1,19 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type RateModel, type GlobalProfile, type HistoryState, type VideoItem } from "@bdc/core";
+import {
+  JOBS_FILE,
+  STATE_BRANCH,
+  type GlobalProfile,
+  type HistoryState,
+  type JobEntry,
+  type JobsFile,
+  type JobStatus,
+  type RateModel,
+  type VideoItem,
+  type WorkflowRequest,
+} from "@bdc/core";
 import { GH } from "../gh.ts";
-import { type WorkflowRequest } from "@bdc/core";
 
 export const STATE_DIR = process.env.BDC_STATE_DIR ?? ".bdc/state";
 export const OUT_DIR = process.env.BDC_OUT_DIR ?? ".bdc/out";
@@ -11,8 +21,9 @@ export const BUDGET_MS = Number(process.env.BDC_BUDGET_MIN ?? 320) * 60_000;
 export const MAX_ITEMS = Number(process.env.BDC_MAX_ITEMS ?? 200);
 export const T0 = Date.now();
 export const gh = new GH();
-export const runUrl = process.env.GITHUB_RUN_ID
-  ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+export const runId = Number(process.env.GITHUB_RUN_ID ?? 0);
+export const runUrl = runId
+  ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${runId}`
   : undefined;
 
 export interface Item extends VideoItem {
@@ -25,27 +36,27 @@ export interface Item extends VideoItem {
   error?: string;
   model?: RateModel;
 }
+
 export interface State {
-  issue: number;
-  author: string;
+  id: string;
   request: WorkflowRequest;
+  title: string;
   items: Item[];
-  statusCommentId?: number;
   cookieEnc?: string;
   account?: string;
   profile?: GlobalProfile;
-  startedAt: number;
-  summarySent?: boolean;
-  digestAt?: number;
-  lastDeletedNotified?: number;
+  createdAt: number;
   rounds: number;
   lastResultAt?: number;
-  stopped?: boolean;
+  /** 交给 finalize 的结果 */
+  status: JobStatus;
+  message?: string;
+  notified?: boolean;
 }
 
-/* ---------------- 工具 ---------------- */
+/* ---------- 凭证加密: 只有设置了 BDC_STATE_KEY 才保存登录, 否则每次重新扫码 ---------- */
 
-export function key(): Buffer | null {
+function key(): Buffer | null {
   const k = process.env.BDC_STATE_KEY;
   return k ? createHash("sha256").update(k).digest() : null;
 }
@@ -69,16 +80,42 @@ export function decrypt(s: string): string | null {
     return null;
   }
 }
+
 export const loadState = (): State | null =>
   existsSync(join(STATE_DIR, "state.json")) ? JSON.parse(readFileSync(join(STATE_DIR, "state.json"), "utf8")) : null;
 export const saveState = (s: State) => {
   mkdirSync(STATE_DIR, { recursive: true });
   writeFileSync(join(STATE_DIR, "state.json"), JSON.stringify(s));
 };
-export const event = (): any =>
-  process.env.GITHUB_EVENT_PATH && existsSync(process.env.GITHUB_EVENT_PATH)
-    ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"))
-    : {};
-export const issueNumber = (): number =>
-  Number(process.env.BDC_ISSUE ?? event().issue?.number ?? event().inputs?.issue ?? 0);
 export const budgetLeft = () => BUDGET_MS - (Date.now() - T0);
+
+/* ---------- jobs.json (bdc-state 分支) ---------- */
+
+export async function readJobs(): Promise<{ file: JobsFile; sha?: string }> {
+  const f = await gh.readFile(STATE_BRANCH, JOBS_FILE);
+  return f ? { file: JSON.parse(f.text), sha: f.sha } : { file: { v: 1, jobs: {} } };
+}
+
+/** 并发运行可能同时写, 冲突时重读重试 */
+export async function updateJob(id: string, patch: (old: JobEntry | undefined) => JobEntry | null) {
+  for (let i = 0; i < 5; i++) {
+    const { file, sha } = await readJobs();
+    const next = patch(file.jobs[id]);
+    if (next) file.jobs[id] = next;
+    else delete file.jobs[id];
+    try {
+      await gh.writeFile(
+        STATE_BRANCH,
+        JOBS_FILE,
+        JSON.stringify(file, null, 1),
+        sha,
+        `bdc: ${id} ${next?.status ?? "removed"}`,
+      );
+      return;
+    } catch (e) {
+      if (![409, 422].includes((e as any).status)) throw e;
+      await new Promise((r) => setTimeout(r, 1000 + Math.random() * 2000));
+    }
+  }
+  console.warn("jobs.json 更新冲突太多次, 跳过");
+}

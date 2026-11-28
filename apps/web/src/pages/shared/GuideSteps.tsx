@@ -45,7 +45,7 @@ export function StepLink({ mode }: { mode: string }) {
         解析时会实时列出已找到的分P, 收藏夹 → 稿件 → 分P 三级勾选.{" "}
         {mode === "local"
           ? "然后选模式: 历史 + 实时监听 (推荐) / 只爬历史 / 只实时监听."
-          : "然后去 GitHub 确认一个预填好的 Issue."}
+          : "然后复制请求码, 在你 Fork 的仓库里 Run workflow."}
       </p>
       {mode === "local" && (
         <Button className="mt-3" size="sm" onClick={() => dispatchEvent(new Event("bdc:new-task"))}>
@@ -65,7 +65,7 @@ export function StepLogin({ mode }: { mode: string }) {
         <p className="text-sm leading-6 text-muted-foreground">
           {mode === "local"
             ? "在「账号」页生成二维码, 扫码确认即可, 不需要去 F12 复制 SESSDATA. 可以添加多个账号, 速度近似按账号数叠加."
-            : "需要登录时, GitHub Actions 会生成二维码, 「我的请求」页面实时显示. 凭证只在 runner 内存里."}
+            : "需要登录时, 二维码直接打印在你仓库这次运行的日志里 (「运行」步骤), 扫一下即可. 设置了 BDC_STATE_KEY 会加密保存, 之后不用再扫."}
         </p>
         {mode === "local" && (
           <Button className="mt-3" size="sm" variant="outline" onClick={() => go("accounts")}>

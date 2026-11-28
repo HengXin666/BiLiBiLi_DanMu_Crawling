@@ -21,7 +21,7 @@
 
 ## 3.0 有什么新东西
 
-> 3.0 是一次整体重写 (分支 `main-2.0`). 2.x 的 Python 后端与 Next.js 前端完整保留在 [`legacy/`](legacy/), 数据可一键迁移.
+> 3.0 是一次整体重写. 2.x (Python FastAPI + Next.js) 保留在分支 [`v2.x`](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling/tree/v2.x) 与标签 `V2.0.21`, 本仓库的 [`legacy/`](legacy/) 也有一份; 旧数据可一键迁移.
 
 | | 2.x | **3.0** |
 |---|---|---|
@@ -32,7 +32,7 @@
 | 解析 | 视频 / 多P / 番剧 | + 合集 / 系列 / 收藏夹 (含私密) / **UP 主** / 关注列表多选 / 课程 / 短链, 流式显示进度 |
 | 跟踪新增 | — | **订阅**: UP 主新投稿、合集 / 收藏夹新视频、视频补发的 **新分P**, 每天扫描, 时间打散 |
 | 登录 | F12 复制 SESSDATA | **扫码登录**, 多账号池: 独立限速、冷却、失效自动停用 |
-| 部署 | 多个 compose + GitHub Pages 前端 | **一体化 Docker** (配置页内置) · **工作流版** (Issue 触发 Actions, 零安装) |
+| 部署 | 多个 compose + GitHub Pages 前端 | **一体化 Docker** (配置页内置) · **工作流版** (Fork 后在自己仓库运行 Actions, 零安装) |
 | 可视化 | 基础统计 | 热力图、高能进度条、爬取轨迹、监听轮次、请求量 (按账号)、疑似屏蔽词… 深色模式 |
 | 导出 | XML | XML / JSON / CSV, 按 **已删除原因** / 挤出 / 神弹幕 / 时间 / 权重 / 关键词筛选 |
 
@@ -76,13 +76,20 @@ docker compose up -d --build
 - 数据: `./data/bdc.sqlite`; 设置 `BDC_TOKEN` 开启访问令牌.
 - 从 2.x 迁移: 把旧的 `config` 目录挂到 `/legacy` (compose 里已写好), 在 **设置 → 导入旧版数据** 一键导入.
 
-### 工作流版 (零安装)
+### 工作流版 (零安装, 不需要服务器)
 
-前端 (GitHub Pages) 只显示工作流方案: 贴链接 → 打开预填好的 Issue → 点 **Create**.
-GitHub Actions 自动运行; 需要登录时 runner 生成二维码, 页面实时显示, B 站 App 扫一下即可 (凭证只在 runner 内存中, 日志打码).
-完成 / 失败 / 发现删除时机器人在 Issue 里 @ 你, GitHub 发邮件和 App 推送. Issue 内可用 `/status` `/retry` `/export` `/stop`.
+一切都在 **你自己 Fork 的仓库** 里运行, 不打扰任何人, 也没有第三方服务器:
 
-自建: Fork → (可选) 添加 Secret `BDC_STATE_KEY` (续跑时加密保存凭证) → 手动运行 **构建工作流版前端**.
+1. **Fork** 本仓库, 打开 Fork 的 **Actions** 页面点启用.
+2. (推荐) 在 Fork 的 **Settings → Secrets → Actions** 新建 `BDC_STATE_KEY`, 值随便填一串随机字符 —— 用来加密保存 B 站登录, 续跑和实时监听就不用再扫码.
+3. 在工作流版前端贴链接, 点 **复制请求码并打开运行页面**; 在打开的页面点 **Run workflow**, 把请求码粘贴到第一栏 (也可以直接粘贴链接).
+4. 点进这次运行, 展开 **运行** 步骤, 用 B 站 App 扫日志里的二维码.
+5. 完成后在运行页面下载 **弹幕-xxx** 压缩包; 勾选 "完成后提醒" 会在你的仓库开一个 Issue, GitHub 会发邮件.
+
+- 进度: 前端 **我的任务** 读取你仓库 `bdc-state` 分支的 `jobs.json` (公开接口, 无需令牌).
+- 超过 6 小时自动接力续跑; 实时监听由 `弹幕实时监听` 定时任务接手 (每 10 分钟唤醒, 只处理到期的视频).
+- 停止监听: Run workflow, 第一栏填 `stop:任务ID`.
+- 前端是纯静态页面, 没有后端, 不接触任何凭证. 需要长期监听, 推荐用上面的 Docker 本地版 (GitHub 会在仓库 60 天无活动后停用定时任务).
 
 ## 截图
 
@@ -99,7 +106,7 @@ pnpm install
 pnpm --filter @bdc/server dev     # 后端 http://localhost:28299
 pnpm --filter @bdc/web dev        # 前端 http://localhost:5173 (代理 /api)
 pnpm test                         # 核心测试: 后向爬取完整性 / 删除判定 / 智能间隔 / WBI
-pnpm --filter @bdc/action demo -- <链接>   # 本机模拟一次 Issue 工作流
+pnpm --filter @bdc/action demo -- <链接>   # 本机模拟一次工作流 (BDC_LOCAL=1)
 ```
 
 | 目录 | 内容 |
@@ -107,7 +114,7 @@ pnpm --filter @bdc/action demo -- <链接>   # 本机模拟一次 Issue 工作�
 | `packages/core` | 爬虫核心: protobuf、接口与错误分类、凭证池、解析、后向爬取、实时监听、智能间隔、WBI、导出、工作流协议 |
 | `apps/server` | Hono + node:sqlite: REST + SSE、统一调度与请求预算、订阅、旧数据导入与回填、托管前端 |
 | `apps/web` | Vite + React 19 + HX-UI 2.6.0 (锁定在 `vendor/`, 统一经 `src/ui.ts` 引用); 本地版 / 工作流版两种构建 |
-| `apps/action` | GitHub Actions 脚本 (Issue 工作流 / 定时监听) |
+| `apps/action` | GitHub Actions 脚本 (手动运行 / 接力续跑 / 定时监听) |
 | `legacy/` | 2.x Python 后端与 Next.js 前端 (只读保留) |
 
 设计与实测记录见 [`docs/v3-design.md`](docs/v3-design.md).

@@ -1,355 +1,208 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, RefreshCw, Square, ListChecks } from "lucide-react";
+import { JOBS_FILE, JOB_STATUS_TEXT, MODE_TEXT, STATE_BRANCH, forkUrls, type JobEntry, type JobsFile } from "@bdc/core";
 import {
-  ExternalLink,
-  Download,
-  Smartphone,
-  CheckCircle2,
-  ListChecks,
-  Trash2,
-  Search,
-  Bell,
-  KeyRound,
-} from "lucide-react";
-import type { Status } from "@bdc/core";
-import {
+  Badge,
+  Button,
   Card,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
-  CardDescription,
-  Button,
-  Badge,
-  Progress,
   Input,
-  Spin,
-  Alert,
-  AlertTitle,
-  AlertDescription,
   toast,
   cn,
 } from "../../ui.ts";
-import { findIssueByRequest, issueStatus, PAT_KEY, type GhIssue } from "../../lib/github.ts";
-import { fmtNum } from "../../lib/format.ts";
-import { Empty, QrImage, Stat, Github } from "../../components/bits.tsx";
-import { requests, useRequests, type SavedRequest } from "./requests.ts";
-import { go } from "../../lib/router.ts";
+import { decodeContent, ghGet, isRepo, saveRepo, savedRepo, type GhRun } from "../../lib/github.ts";
+import { fmtAgo, fmtNum } from "../../lib/format.ts";
+import { Empty, Stat } from "../../components/bits.tsx";
 
-const PHASE: Record<
-  string,
-  { label: string; tone: "success" | "warning" | "destructive" | "info" | "muted"; step: number }
-> = {
-  queued: { label: "排队中", tone: "muted", step: 1 },
-  login: { label: "等你扫码", tone: "warning", step: 2 },
-  resolving: { label: "解析链接", tone: "info", step: 3 },
-  crawling: { label: "爬取中", tone: "info", step: 3 },
-  continuing: { label: "接力续跑", tone: "info", step: 3 },
-  packing: { label: "打包中", tone: "info", step: 4 },
-  done: { label: "已完成", tone: "success", step: 5 },
-  monitoring: { label: "实时监听中", tone: "success", step: 5 },
-  failed: { label: "失败", tone: "destructive", step: 0 },
-  stopped: { label: "已停止", tone: "muted", step: 5 },
+const TONE: Record<string, "success" | "warning" | "destructive" | "info"> = {
+  done: "success",
+  monitoring: "info",
+  running: "info",
+  login: "warning",
+  continuing: "info",
+  failed: "destructive",
+  stopped: "warning",
 };
-const STEPS = ["提交", "登录", "爬取", "打包", "完成"];
+const RUN_TEXT: Record<string, string> = {
+  queued: "排队中",
+  in_progress: "运行中",
+  completed: "已结束",
+  waiting: "等待中",
+};
 
-function notify(title: string, body: string) {
-  if ("Notification" in window && Notification.permission === "granted")
-    new Notification(title, { body, icon: "./favicon.svg" });
-}
-
-export default function Track({ focus }: { focus?: string }) {
-  const reqs = useRequests();
-  const [manual, setManual] = useState("");
-  const [pat, setPat] = useState(localStorage.getItem(PAT_KEY) ?? "");
-  if (!reqs.length)
-    return (
-      <Empty
-        icon={ListChecks}
-        title="还没有请求"
-        desc="在「提交抓取」里贴链接并确认后, 进度会出现在这里."
-        action={<Button onClick={() => go("submit")}>去提交</Button>}
-      />
-    );
-  const sorted = focus
-    ? [...reqs.filter((r) => r.requestId === focus), ...reqs.filter((r) => r.requestId !== focus)]
-    : reqs;
-  return (
-    <div className="space-y-5">
-      {sorted.map((r) => (
-        <RequestCard key={r.requestId} r={r} highlight={r.requestId === focus} />
-      ))}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm">追踪其他 Issue / 提高额度</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-2">
-          <div className="flex gap-2">
-            <Input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="Issue 编号或链接" />
-            <Button
-              variant="outline"
-              onClick={() => {
-                const n = Number(manual.match(/(\d+)\s*$/)?.[1]);
-                if (!n) return toast.error("请输入 Issue 编号");
-                requests.add({
-                  requestId: `issue-${n}`,
-                  issue: n,
-                  createdAt: Date.now(),
-                  links: "",
-                  mode: "history",
-                  login: "qr",
-                  notify: "done",
-                });
-                setManual("");
-              }}
-            >
-              <Search className="size-4" />
-              追踪
-            </Button>
-          </div>
-          <div className="flex gap-2">
-            <Input
-              type="password"
-              value={pat}
-              onChange={(e) => setPat(e.target.value)}
-              placeholder="可选: GitHub Token (只需公开读权限)"
-            />
-            <Button
-              variant="outline"
-              onClick={() => {
-                pat ? localStorage.setItem(PAT_KEY, pat) : localStorage.removeItem(PAT_KEY);
-                toast.success("已保存");
-              }}
-            >
-              <KeyRound className="size-4" />
-              保存
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
-function RequestCard({ r, highlight }: { r: SavedRequest; highlight?: boolean }) {
-  const [issue, setIssue] = useState<GhIssue | null>(null);
-  const [status, setStatus] = useState<Status | null>(null);
+/** 我的任务: 读自己仓库 bdc-state 分支的 jobs.json 和最近的运行 (公开接口, 每分钟刷新) */
+export default function Track() {
+  const [repo, setRepo] = useState(savedRepo());
+  const [jobs, setJobs] = useState<JobEntry[] | null>(null);
+  const [runs, setRuns] = useState<GhRun[]>([]);
+  const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const prevPhase = useRef<string | null>(null);
-  const [now, setNow] = useState(Date.now());
+  const ok = isRepo(repo);
 
-  useEffect(() => {
-    let alive = true;
-    let timer = 0;
-    const tick = async () => {
+  const lastRuns = useRef(0);
+  const load = useCallback(
+    async (force = false) => {
+      if (!isRepo(repo)) return;
+      setLoading(true);
       try {
-        let n = r.issue;
-        if (!n) {
-          const found = await findIssueByRequest(__BDC_REPO__, r.requestId);
-          if (found) {
-            n = found.number;
-            requests.update(r.requestId, { issue: n, title: found.title });
-          }
+        const f = await ghGet<{ content: string }>(`/repos/${repo}/contents/${JOBS_FILE}?ref=${STATE_BRANCH}`);
+        const file: JobsFile | null = f.data ? JSON.parse(decodeContent(f.data.content)) : null;
+        setJobs(file ? Object.values(file.jobs).sort((a, b) => b.updatedAt - a.updatedAt) : []);
+        // 运行列表 5 分钟才刷新一次: 未登录的 GitHub 接口每个 IP 每小时只有 60 次 (304 不计)
+        if (force || Date.now() - lastRuns.current > 5 * 60_000) {
+          const r = await ghGet<{ workflow_runs: GhRun[] }>(`/repos/${repo}/actions/runs?per_page=8`);
+          setRuns(r.data?.workflow_runs ?? []);
+          lastRuns.current = Date.now();
         }
-        if (n) {
-          const s = await issueStatus(__BDC_REPO__, n);
-          if (!alive) return;
-          setIssue(s.issue);
-          setStatus(s.status);
-          setErr(null);
-          const ph = s.status?.phase ?? null;
-          if (ph && prevPhase.current && ph !== prevPhase.current) {
-            if (ph === "login") notify("需要扫码登录", "回到弹幕守护页面, 用 B 站 App 扫码");
-            if (ph === "done") notify("弹幕抓取完成", `${fmtNum(s.status!.totals.danmaku)} 条弹幕, 可以下载了`);
-            if (ph === "failed") notify("弹幕抓取失败", s.status?.error ?? "");
-            if (ph === "monitoring" && prevPhase.current !== "monitoring") notify("历史已完成", "已进入实时监听");
-          }
-          prevPhase.current = ph;
-          const finished = ph === "done" || ph === "stopped" || s.issue.state === "closed";
-          if (finished !== !!r.finished || s.issue.title !== r.title)
-            requests.update(r.requestId, { finished, title: s.issue.title });
-        }
+        setErr(null);
       } catch (e) {
         setErr((e as Error).message);
+      } finally {
+        setLoading(false);
       }
-      const fast =
-        !status || ["queued", "login", "resolving", "crawling", "packing"].includes(status?.phase ?? "queued");
-      if (alive) timer = window.setTimeout(tick, fast ? (status?.phase === "login" ? 3000 : 6000) : 60000);
-    };
-    void tick();
-    const clock = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-      clearInterval(clock);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [r.requestId, r.issue]);
+    },
+    [repo],
+  );
 
-  const ph = status ? PHASE[status.phase] : issue ? PHASE.queued : null;
-  const overall = status?.items.length ? status.items.reduce((a, i) => a + i.ratio, 0) / status.items.length : 0;
+  useEffect(() => {
+    void load(true);
+    const h = setInterval(() => document.visibilityState === "visible" && void load(), 60_000);
+    return () => clearInterval(h);
+  }, [load]);
+
+  const urls = ok ? forkUrls(repo.trim()) : null;
+  const stop = async (j: JobEntry) => {
+    await navigator.clipboard.writeText(`stop:${j.id}`);
+    window.open(urls!.run, "_blank", "noopener");
+    toast.success(`已复制 stop:${j.id}`, { description: "在打开的页面 Run workflow, 粘贴到第一栏即可停止" });
+  };
+  const all = jobs ?? [];
 
   return (
-    <Card
-      className={cn(highlight && "ring-2 ring-[var(--brand)]/40")}
-      effect={status?.phase === "crawling" ? "beam" : "none"}
-    >
-      <CardHeader>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <CardTitle className="truncate">{issue?.title ?? r.title ?? r.links.split("\n")[0] ?? "请求"}</CardTitle>
-            <CardDescription>
-              {new Date(r.createdAt).toLocaleString("zh-CN")} ·{" "}
-              {issue ? `Issue #${issue.number}` : "等待你在 GitHub 上确认提交…"}
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-1.5">
-            {ph && (
-              <Badge variant="outline" dot={ph.tone} live={ph.tone === "info" || status?.phase === "login"}>
-                {ph.label}
-              </Badge>
-            )}
-            {issue && (
-              <Button size="icon-sm" variant="ghost" asChild>
-                <a href={issue.html_url} target="_blank" rel="noreferrer">
-                  <Github className="size-4" />
-                </a>
-              </Button>
-            )}
-            <Button size="icon-sm" variant="ghost" onClick={() => requests.remove(r.requestId)}>
-              <Trash2 className="size-4" />
-            </Button>
-          </div>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-64 flex-1">
+          <div className="mb-1 text-xs text-muted-foreground">你 Fork 的仓库</div>
+          <Input
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            onBlur={() => ok && saveRepo(repo)}
+            placeholder="yourname/BiLiBiLi_DanMu_Crawling"
+          />
         </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex items-center gap-1">
-          {STEPS.map((s, i) => (
-            <div key={s} className="flex flex-1 flex-col gap-1">
-              <div
-                className={cn(
-                  "h-1.5 rounded-full",
-                  (ph?.step ?? 0) > i
-                    ? status?.phase === "failed"
-                      ? "bg-destructive"
-                      : "bg-[var(--brand)]"
-                    : (ph?.step ?? 0) === i + 1 - 1 && i === (ph?.step ?? 0)
-                      ? "bg-muted"
-                      : "bg-muted",
-                )}
-              />
-              <span className="text-[11px] text-muted-foreground">{s}</span>
-            </div>
-          ))}
-        </div>
-        {!issue && !err && (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spin size="sm" />在 GitHub 页面点「Create」后, 这里会自动接上 (每几秒检查一次).
-          </div>
+        <Button variant="outline" disabled={!ok || loading} onClick={() => void load(true)}>
+          <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+          刷新
+        </Button>
+        {urls && (
+          <Button variant="ghost" asChild>
+            <a href={urls.actions} target="_blank" rel="noreferrer">
+              <ExternalLink className="size-4" />
+              Actions
+            </a>
+          </Button>
         )}
-        {err && (
-          <Alert variant="warning">
-            <AlertDescription>{err}</AlertDescription>
-          </Alert>
-        )}
-
-        {status?.phase === "login" && status.qr && (
-          <div className="flex flex-col items-center gap-3 rounded-2xl border bg-muted/30 p-5 sm:flex-row sm:items-center sm:gap-6">
-            <div className="relative">
-              <QrImage text={status.qr.url} size={190} className={cn(status.qr.scanned && "opacity-20")} />
-              {status.qr.scanned && (
-                <div className="absolute inset-0 grid place-items-center">
-                  <Smartphone className="size-10" />
-                </div>
-              )}
-            </div>
-            <div className="space-y-1 text-center sm:text-left">
-              <div className="text-lg font-semibold">
-                {status.qr.scanned ? "已扫码, 请在手机上确认" : "用 B 站 App 扫码登录"}
-              </div>
-              <div className="text-sm text-muted-foreground">
-                二维码由 GitHub Actions 生成, 还剩{" "}
-                <span className="tabular">{Math.max(0, Math.round((status.qr.expiresAt - now) / 1000))}</span> 秒.
-                过期后会自动换新的.
-              </div>
-              <div className="text-xs text-muted-foreground">
-                登录凭证只存在于这次 Actions 运行的内存里, 不会经过这个网页, 也不会写进 Issue.
-              </div>
-            </div>
-          </div>
-        )}
-
-        {status && (
-          <>
-            <div className="text-sm">
-              {status.message}
-              {status.account ? ` · 账号 ${status.account}` : ""}
-            </div>
-            {status.items.length > 0 && (
-              <>
-                <div className="grid grid-cols-3 gap-3">
-                  <Stat label="弹幕" value={status.totals.danmaku} className="py-3" />
-                  <Stat label="神弹幕" value={status.totals.advanced} className="py-3" />
-                  <Stat label="B站已删除 (已保存)" value={status.totals.deleted} className="py-3" />
-                </div>
-                {status.phase !== "monitoring" && status.phase !== "done" && (
-                  <Progress value={Math.round(overall * 100)} />
-                )}
-                <div className="max-h-64 divide-y overflow-auto rounded-xl border text-sm">
-                  {status.items.map((it) => (
-                    <div key={it.cid} className="flex items-center gap-3 px-3 py-2">
-                      <span className="min-w-0 flex-1 truncate">{it.title}</span>
-                      <Progress
-                        value={Math.round(it.ratio * 100)}
-                        size="sm"
-                        className="w-24"
-                        tone={it.phase === "error" ? "destructive" : it.phase === "done" ? "success" : "default"}
-                      />
-                      <span className="w-20 text-right tabular text-muted-foreground">{fmtNum(it.total)}</span>
+      </div>
+      {err && <div className="text-sm text-destructive">{err}</div>}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="任务" value={all.length} icon={ListChecks} />
+        <Stat label="监听中" value={all.filter((j) => j.status === "monitoring").length} />
+        <Stat label="已保存弹幕" value={all.reduce((a, j) => a + j.danmaku, 0)} />
+        <Stat label="B站已删除 (本地保留)" value={all.reduce((a, j) => a + j.deleted, 0)} />
+      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>任务</CardTitle>
+          <CardDescription>
+            来自你仓库 {STATE_BRANCH} 分支的 {JOBS_FILE}, 每分钟刷新
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {!ok ? (
+            <Empty icon={ListChecks} title="先填你 Fork 的仓库" desc="格式: 用户名/仓库名" />
+          ) : !all.length ? (
+            <Empty icon={ListChecks} title="还没有任务" desc="第一次运行完成后这里就会出现" />
+          ) : (
+            <div className="divide-y rounded-xl border">
+              {all.map((j) => (
+                <div key={j.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-medium">{j.title}</span>
+                      <Badge
+                        variant="outline"
+                        dot={TONE[j.status]}
+                        live={j.status === "running" || j.status === "login"}
+                      >
+                        {JOB_STATUS_TEXT[j.status]}
+                      </Badge>
                     </div>
-                  ))}
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {MODE_TEXT[j.mode]} · {j.items} 个分P · {fmtNum(j.danmaku)} 条弹幕 · 已删除 {fmtNum(j.deleted)} ·
+                      更新于 {fmtAgo(Math.floor(j.updatedAt / 1000))}
+                      {j.status === "monitoring" && j.nextAt ? ` · 下次 ${fmtAgo(j.nextAt)}` : ""}
+                      {j.message ? ` · ${j.message}` : ""}
+                    </div>
+                  </div>
+                  {j.lastRun && (
+                    <Button size="sm" variant="outline" asChild>
+                      <a href={`${urls!.repo}/actions/runs/${j.lastRun}`} target="_blank" rel="noreferrer">
+                        结果 / 日志
+                      </a>
+                    </Button>
+                  )}
+                  {j.status === "monitoring" && (
+                    <Button size="sm" variant="ghost" onClick={() => void stop(j)}>
+                      <Square className="size-3.5" />
+                      停止
+                    </Button>
+                  )}
                 </div>
-              </>
-            )}
-            {status.error && (
-              <Alert variant="destructive">
-                <AlertTitle>{status.error}</AlertTitle>
-                <AlertDescription>
-                  在 Issue 里评论 <code>/retry</code> 可以从中断处重试.
-                </AlertDescription>
-              </Alert>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {status.resultUrl && (
-                <Button asChild variant="shimmer">
-                  <a href={status.resultUrl} target="_blank" rel="noreferrer">
-                    <Download className="size-4" />
-                    下载弹幕
-                  </a>
-                </Button>
-              )}
-              {status.runUrl && (
-                <Button asChild variant="outline" size="sm">
-                  <a href={status.runUrl} target="_blank" rel="noreferrer">
-                    运行日志
-                    <ExternalLink className="size-3.5" />
-                  </a>
-                </Button>
-              )}
-              {status.phase === "done" && (
-                <Badge variant="secondary" className="gap-1">
-                  <CheckCircle2 className="size-3.5 text-success" />
-                  GitHub 已通过邮件 / App 通知你
-                </Badge>
-              )}
-              {"Notification" in window && Notification.permission !== "granted" && (
-                <Button size="sm" variant="ghost" onClick={() => Notification.requestPermission()}>
-                  <Bell className="size-3.5" />
-                  开启浏览器通知
-                </Button>
-              )}
+              ))}
             </div>
-          </>
-        )}
-      </CardContent>
-    </Card>
+          )}
+        </CardContent>
+      </Card>
+      {runs.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>最近的运行</CardTitle>
+            <CardDescription>需要扫码时, 点进 "等待中 / 运行中" 的那一次, 展开「运行」步骤</CardDescription>
+          </CardHeader>
+          <CardContent className="divide-y rounded-xl border p-0">
+            {runs.map((r) => (
+              <a
+                key={r.id}
+                href={r.html_url}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted"
+              >
+                <Badge
+                  variant="outline"
+                  dot={r.conclusion === "success" ? "success" : r.conclusion ? "destructive" : "info"}
+                  live={!r.conclusion}
+                >
+                  {r.conclusion
+                    ? r.conclusion === "success"
+                      ? "成功"
+                      : r.conclusion
+                    : (RUN_TEXT[r.status] ?? r.status)}
+                </Badge>
+                <span className="min-w-0 flex-1 truncate">
+                  {r.display_title} #{r.run_number}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {fmtAgo(Math.floor(Date.parse(r.created_at) / 1000))}
+                </span>
+              </a>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+    </div>
   );
 }
