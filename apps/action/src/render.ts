@@ -29,10 +29,10 @@ export function renderSummary(st: State, db: DB, opts: { resultUrl?: string; run
   }
   if (st.status === "monitoring")
     lines.push(
-      `实时监听由定时任务 \`bdc-monitor\` 接手, 下次大约 ${Math.round((Math.min(...st.items.map((i) => i.nextRoundAt ?? Infinity)) - Date.now() / 1000) / 60)} 分钟后.`,
+      `实时监听由 \`弹幕实时监听\` 工作流接手, 下次大约 ${Math.round((Math.min(...st.items.map((i) => i.nextRoundAt ?? Infinity)) - Date.now() / 1000) / 60)} 分钟后.`,
       `要停止: 再运行一次 **弹幕抓取**, 请求一栏填 \`stop:${st.id}\`.`,
       "",
-      "> 长期监听建议用 Docker 本地版: GitHub 会在仓库 60 天没有活动后停用定时任务.",
+      "> 长期监听建议用 Docker 本地版: GitHub 每个运行最长 6 小时, 监听靠接力维持, 长时间运行不如本地稳定.",
     );
   if (opts.runUrl) lines.push("", `[运行详情](${opts.runUrl})`);
   return lines.join("\n");

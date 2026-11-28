@@ -19,7 +19,7 @@ text{font:600 16px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
 <text x="250" y="140" class="t" fill="url(#tt)">弹幕守护</text>
 <text x="252" y="180" class="s">BiLiBiLi 历史全弹幕 + 实时监听</text>
 <g transform="translate(252,198)">
-<rect width="88" height="26" rx="13" fill="#00a1d6"/><text x="44" y="18" text-anchor="middle" class="b">v3.0 α</text>
+<rect width="88" height="26" rx="13" fill="#00a1d6"/><text x="44" y="18" text-anchor="middle" class="b">v3.0</text>
 <rect x="96" width="116" height="26" rx="13" fill="#fb7299"/><text x="154" y="18" text-anchor="middle" class="b">后向爬取</text>
 <rect x="220" width="116" height="26" rx="13" fill="#7c83ff"/><text x="278" y="18" text-anchor="middle" class="b">删除检测</text>
 </g>

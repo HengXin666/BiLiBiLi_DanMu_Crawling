@@ -30,6 +30,9 @@ export async function finalize() {
     createdAt: old?.createdAt ?? st.createdAt,
     updatedAt: Date.now(),
   }));
+  // 刚进入监听: 启动监听接力 (已有接力在跑时会被并发组合并)
+  if (st.status === "monitoring" && process.env.BDC_PHASE !== "monitor")
+    await gh.dispatch("bdc-monitor.yml", process.env.GITHUB_REF_NAME ?? "main", {});
   if (st.status === "continuing")
     await gh.dispatch("bdc-crawl.yml", process.env.GITHUB_REF_NAME ?? "main", { request: "resume", resume: st.id });
   if (st.request.notify && !st.notified && ["done", "failed", "monitoring"].includes(st.status)) {

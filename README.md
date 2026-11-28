@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/Node-%E2%89%A522.13-3c873a?style=flat-square&logo=node.js&logoColor=white">
   <img src="https://img.shields.io/badge/TypeScript-核心-3178c6?style=flat-square&logo=typescript&logoColor=white">
   <img src="https://img.shields.io/badge/UI-HX--UI%202.6-fb7299?style=flat-square">
-  <img src="https://img.shields.io/badge/版本-3.0%20α-7c83ff?style=flat-square">
+  <img src="https://img.shields.io/badge/版本-3.0-7c83ff?style=flat-square">
 </p>
 
 <p align="center"><b>把每一条 B 站弹幕, 在被刷掉之前留下来.</b><br>后向爬取拿全历史弹幕池 · 实时监听守住新弹幕 · B 站删除了, 本地还在.</p>
@@ -21,7 +21,7 @@
 
 ## 3.0 有什么新东西
 
-> 3.0 是一次整体重写. 2.x (Python FastAPI + Next.js) 保留在分支 [`v2.x`](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling/tree/v2.x) 与标签 `V2.0.21`, 本仓库的 [`legacy/`](legacy/) 也有一份; 旧数据可一键迁移.
+> 3.0 是一次整体重写. 在线使用工作流版: https://hengxin666.github.io/BiLiBiLi_DanMu_Crawling/ . 2.x (Python FastAPI + Next.js) 保留在分支 [`v2.x`](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling/tree/v2.x) 与标签 `V2.0.21`, 本仓库的 [`legacy/`](legacy/) 也有一份; 旧数据可一键迁移.
 
 | | 2.x | **3.0** |
 |---|---|---|
@@ -67,9 +67,9 @@
 ### 本地版 (Docker, 推荐)
 
 ```bash
-git clone -b main-2.0 https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling.git
+git clone https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling.git
 cd BiLiBiLi_DanMu_Crawling
-docker compose up -d --build
+docker compose up -d --build          # 或直接用发布的镜像: ghcr.io/hengxin666/bilibili-danmu-crawling:3
 # 打开 http://localhost:28299 → 账号 → 扫码登录 → 新建任务
 ```
 
@@ -86,10 +86,12 @@ docker compose up -d --build
 4. 点进这次运行, 展开 **运行** 步骤, 用 B 站 App 扫日志里的二维码.
 5. 完成后在运行页面下载 **弹幕-xxx** 压缩包; 勾选 "完成后提醒" 会在你的仓库开一个 Issue, GitHub 会发邮件.
 
+> 仓库作者 / 协作者可以直接在本仓库运行, 不需要 Fork.
+
 - 进度: 前端 **我的任务** 读取你仓库 `bdc-state` 分支的 `jobs.json` (公开接口, 无需令牌).
-- 超过 6 小时自动接力续跑; 实时监听由 `弹幕实时监听` 定时任务接手 (每 10 分钟唤醒, 只处理到期的视频).
+- 超过 6 小时自动接力续跑; 实时监听由 `弹幕实时监听` 工作流接手: 只在有监听任务时运行, 每次跑完等到下一个到期时间再接力 (没有任务就不会产生任何运行).
 - 停止监听: Run workflow, 第一栏填 `stop:任务ID`.
-- 前端是纯静态页面, 没有后端, 不接触任何凭证. 需要长期监听, 推荐用上面的 Docker 本地版 (GitHub 会在仓库 60 天无活动后停用定时任务).
+- 前端是纯静态页面, 没有后端, 不接触任何凭证. 需要长期监听, 推荐用上面的 Docker 本地版 (Actions 单次运行最长 6 小时, 监听靠接力维持).
 
 ## 截图
 

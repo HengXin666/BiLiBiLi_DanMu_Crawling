@@ -1,35 +1,41 @@
-name: 构建静态爬虫Web前端
+# GitHub Pages: 工作流版前端 (纯静态, 只显示 "工作流" 方案). main 上前端或核心有改动时自动发布.
+name: 部署工作流版前端
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+    paths: ["apps/web/**", "packages/core/**", "pnpm-lock.yaml", ".github/workflows/deploy.yaml"]
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
         with:
-          node-version: 20
-
-      - name: Install pnpm
-        run: npm install -g pnpm
-
-      - name: Build
-        run: |
-          cd web
-          pnpm install --frozen-lockfile
-          pnpm run build
-
-      - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v3
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @bdc/web...
+      - run: pnpm --filter @bdc/web build:workflow
+        env:
+          BDC_REPO: ${{ github.repository }}
+          BDC_PAGES_BASE: /${{ github.event.repository.name }}/
+      # 单页应用: 未知路径回到 index.html
+      - run: cp apps/web/dist-pages/index.html apps/web/dist-pages/404.html && touch apps/web/dist-pages/.nojekyll
+      - uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: web/out
+          publish_dir: apps/web/dist-pages
+          force_orphan: true
+          commit_message: "deploy: 3.0 工作流版前端"

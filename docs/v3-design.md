@@ -1,10 +1,10 @@
-# 3.0 设计说明 (main-2.0 分支)
+# 3.0 设计说明
 
 ## 需求 → 实现
 
 | 需求 | 实现 |
 |---|---|
-| 不影响远程主分支和部署 | 只在本地 `main-2.0` 提交, 不 push. 新 workflow 只响应 issues / issue_comment / schedule / 手动, 且 issues/schedule 只在默认分支生效; `deploy.yaml` 未改动 |
+| 部署 | main 推送时 deploy.yaml 构建工作流版前端到 gh-pages; 打 V3.* 标签时 release.yml 发布 GHCR 镜像与压缩包 |
 | 爬取思路正确且最省请求 | `packages/core/src/history.ts`. 用 "弹幕池模型" 做了模拟测试: 4 组随机视频 (900 天, 池容量 40, 有爆发日与空档), 拿到的弹幕 = 所有日期快照并集 (理论上限), 请求 169–181 次 (按天需要 ~900 次) |
 | 多P / 收藏夹 / 合集 等一键解析 | `packages/core/src/resolve/`: 视频(含所属合集)、多P、合集(season)、系列(series)、收藏夹、番剧/影视(含 PV 等 section)、课程、b23 短链、cid; 支持多行批量 |
 | 实时弹幕 (监听) | `packages/core/src/realtime.ts` + 服务端调度: 自适应间隔, 每轮对账识别删除 |
@@ -61,5 +61,5 @@
 - 浏览器无法调用 B 站登录接口 (CORS), 所以二维码由 runner 生成并打印在运行日志里; 不需要 PAT, 也没有中转服务器.
 - 状态: runner 把每个任务写到孤立分支 `bdc-state` 的 `jobs.json` (GITHUB_TOKEN, contents: write); 前端用公开接口 + ETag 读取.
 - 登录凭证只在设置了 `BDC_STATE_KEY` 时以 AES-256-GCM 加密存进 state artifact (公开仓库的 artifact 任何登录用户都能下载, 所以绝不明文保存).
-- 定时监听只处理 10 分钟内到期的任务, 用登录态请求实时池 (匿名只返回一小部分).
+- 监听不用固定 cron: 进入监听时派发, 每次跑完等到下一个到期时间再派发自己 (每日一次兜底); 只处理 10 分钟内到期的任务, 用登录态请求实时池 (匿名只返回一小部分).
 - 通知: GitHub 自带的 Actions 运行通知; 可选在用户自己的仓库开提醒 Issue.

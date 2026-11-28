@@ -1,16 +1,21 @@
-# 工作流版的实时监听: 每 10 分钟唤醒一次, 只处理到期的任务 (jobs.json 在 bdc-state 分支).
-# 注意: Fork 的定时任务需要先在 Actions 页面启用; 仓库 60 天没有活动 GitHub 会自动停用定时任务.
+# 工作流版的实时监听. 没有监听任务时什么都不跑 (不用每 10 分钟的定时器):
+# 抓取完成进入监听时由 bdc-crawl 派发; 每次跑完, 若还有任务, 等到最早的到期时间再派发自己.
+# 每天一次的定时只是兜底, 防止接力链意外中断.
 name: 弹幕实时监听
 
 on:
-  schedule:
-    - cron: "*/10 * * * *"
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: write
-  actions: read
+  actions: write
   issues: write
+
+concurrency:
+  group: bdc-monitor
+  cancel-in-progress: false
 
 jobs:
   plan:
@@ -18,6 +23,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       count: ${{ steps.plan.outputs.count }}
+      active: ${{ steps.plan.outputs.active }}
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -37,9 +43,6 @@ jobs:
     if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    concurrency:
-      group: bdc-${{ matrix.id }}
-      cancel-in-progress: false
     strategy:
       fail-fast: false
       max-parallel: 10
@@ -84,3 +87,22 @@ jobs:
         env:
           ARTIFACT_URL: ${{ steps.result.outputs.artifact-url }}
         run: node apps/action/dist/main.js finalize
+
+  # 接力: 等到下一个到期时间 (最多 5 小时) 再派发自己
+  chain:
+    needs: [plan, listen]
+    if: always() && needs.plan.outputs.active != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
+      - run: node apps/action/dist/main.js chain

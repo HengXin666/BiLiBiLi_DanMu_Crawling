@@ -6,7 +6,7 @@ name: Release (3.0)
 
 on:
   push:
-    tags: ["v3.*"]
+    tags: ["v3.*", "V3.*"]
   workflow_dispatch:
 
 permissions:

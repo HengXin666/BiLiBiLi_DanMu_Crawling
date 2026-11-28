@@ -4,7 +4,7 @@ import { BiliError, KIND_LABEL } from "@bdc/core";
 import type { Engine } from "../engine/index.ts";
 import { hub, type ServerEvent } from "../events.ts";
 
-const VERSION = "3.0.0-alpha.1";
+const VERSION = "3.0.0";
 
 import { registerSystem } from "./system.ts";
 import { registerAccounts } from "./accounts.ts";

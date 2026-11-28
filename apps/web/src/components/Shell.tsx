@@ -121,7 +121,7 @@ export function Shell(props: {
           {props.footer}
           <div className="flex items-center justify-between gap-1 px-1 group-data-[collapsible=icon]:flex-col">
             <span className="truncate text-[11px] text-muted-foreground group-data-[collapsible=icon]:hidden">
-              {props.modeLabel} · v3.0 α
+              {props.modeLabel} · v3.0
             </span>
             <div className="flex items-center">
               <Tooltip>

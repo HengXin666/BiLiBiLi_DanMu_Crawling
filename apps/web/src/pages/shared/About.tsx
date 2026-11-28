@@ -9,7 +9,7 @@ const STACK = [
 ];
 const LOG = [
   [
-    "3.0 α",
+    "3.0",
     "TS 重写; 一体化 Docker; 工作流版 (Fork + Actions); 实时监听与删除检测; 订阅 UP 主 / 合集 / 收藏夹; 智能间隔与请求预算; 新 UI",
   ],
   ["2.x", "Python FastAPI + Next.js; 多 Cookie; 番剧 / 多P (保留在 legacy/)"],
@@ -26,7 +26,7 @@ export default function About({ mode }: { mode: "local" | "workflow" }) {
           <div className="text-2xl font-bold tracking-tight text-neutral-900 md:text-4xl">弹幕守护</div>
           <div className="text-sm text-neutral-600 md:text-base">BiLiBiLi 历史 & 实时弹幕</div>
           <div className="flex flex-wrap gap-2">
-            <Badge className="bg-[#00a1d6] text-white">v3.0 α</Badge>
+            <Badge className="bg-[#00a1d6] text-white">v3.0</Badge>
             <Badge variant="outline" className="border-neutral-300 text-neutral-700">
               {mode === "local" ? "本地版" : "工作流版"}
             </Badge>
