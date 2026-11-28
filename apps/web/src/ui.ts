@@ -25,6 +25,7 @@ export { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@
 export { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@hx/ui/ui/dialog";
 export { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from "@hx/ui/ui/sheet";
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@hx/ui/ui/tooltip";
+export { Popover, PopoverTrigger, PopoverContent } from "@hx/ui/ui/popover";
 export { ToggleGroup, ToggleGroupItem } from "@hx/ui/ui/toggle-group";
 export { ScrollArea } from "@hx/ui/ui/scroll-area";
 export { ConfirmDialog } from "@hx/ui/ui/confirm-dialog";

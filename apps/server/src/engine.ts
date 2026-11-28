@@ -545,6 +545,29 @@ export class Engine {
     setTimeout(() => void backfillAll(this).catch((e) => this.log(null, "warn", `旧数据回填失败: ${e}`)), 5000).unref();
   }
 
+  /** 每个账号的负载: 最近 1 / 60 分钟请求数, 失败数, 理论上限 (由限速间隔决定) */
+  accountLoad() {
+    const now = Date.now();
+    const [lo, hi] = this.settings.interval;
+    const cap = Math.round(3600 / ((lo + hi) / 2));
+    const rows = new Map<string, { id: string | null; name: string; status: string; m1: number; m60: number; fail60: number; cap: number; cooling: number | null }>();
+    rows.set("anon", { id: null, name: "匿名", status: "ok", m1: 0, m60: 0, fail60: 0, cap: Math.round(3600 / 1.5), cooling: null });
+    for (const a of this.pool.list()) rows.set(a.id, { id: a.id, name: a.uname ?? `账号 ${a.id.slice(0, 4)}`, status: a.status, m1: 0, m60: 0, fail60: 0, cap, cooling: a.runtime.cooldownUntil > Date.now() ? a.runtime.cooldownUntil : null });
+    for (const r of this.reqLog) {
+      if (now - r.t > 3600_000) continue;
+      const row = rows.get(r.account ?? "anon");
+      if (!row) continue;
+      row.m60++;
+      if (!r.ok) row.fail60++;
+      if (now - r.t < 60_000) row.m1++;
+    }
+    return {
+      accounts: [...rows.values()].filter((r) => r.id || r.m60 > 0),
+      projectedPerHour: this.projectedPerHour, requestBudget: this.settings.requestBudget, loadFactor: Number(this.loadFactor.toFixed(2)),
+      subsPerHour: Math.round(this.subs.projectedPerHour()), historyRunning: [...this.running.values()].filter((v) => v.kind === "history").length,
+    };
+  }
+
   /** 最近 N 分钟每个账号每分钟的请求数 + 累计 */
   requestSeries(minutes = 30) {
     const now = Date.now();

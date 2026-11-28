@@ -88,9 +88,9 @@ export function Shell(props: {
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
           <SidebarTrigger className="-ml-1" />
           <Separator orientation="vertical" className="mr-1 h-4" />
-          <div className="min-w-0 shrink-0 truncate text-sm font-medium">{props.title}</div>
-          <div className="min-w-0 flex-1 overflow-hidden">{props.status}</div>
-          <div className="flex items-center gap-2">{props.actions}</div>
+          <div className="min-w-0 max-w-[30%] shrink truncate text-sm font-medium">{props.title}</div>
+          <div className="min-w-0 flex-1">{props.status}</div>
+          <div className="flex shrink-0 items-center gap-2">{props.actions}</div>
         </header>
         <main className="mx-auto w-full max-w-[1400px] flex-1 p-4 md:p-6">{props.children}</main>
       </SidebarInset>

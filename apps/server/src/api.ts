@@ -293,6 +293,8 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
     return c.json(rows);
   });
 
+  api.get("/stats/load", (c) => c.json(engine.accountLoad()));
+
   // ---- 全部暂停 / 恢复 ----
   api.post("/control/pause", (c) => c.json({ ok: true, paused: engine.pauseAll() }));
   api.post("/control/resume", (c) => { engine.resumeAll(); return c.json({ ok: true }); });
