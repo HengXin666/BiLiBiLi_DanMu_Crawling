@@ -45,7 +45,7 @@ export default function Monitor() {
             <CardDescription>预计 {fmtNum(stats?.projectedPerHour ?? 0)} 次/小时, 预算 {fmtNum(stats?.requestBudget ?? 0)} 次/小时</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col items-center">
-            <GaugeChart value={Math.min(150, Math.round(((stats?.projectedPerHour ?? 0) / Math.max(1, stats?.requestBudget ?? 1)) * 100))} max={150} format={(v) => `${v}%`} size={150}
+            <GaugeChart value={Math.min(150, Math.round(((stats?.projectedPerHour ?? 0) / Math.max(1, stats?.requestBudget ?? 1)) * 100))} max={150} format={(v) => `${Math.round(v)}%`} size={150}
               bands={[{ to: 80, color: "var(--success)" }, { to: 100, color: "var(--warning)" }, { to: 150, color: "var(--destructive)" }]} />
             <div className="text-xs text-muted-foreground">{(stats?.loadFactor ?? 1) > 1 ? `超出预算, 间隔已统一放大 ${stats?.loadFactor} 倍` : "在预算内"}</div>
           </CardContent>
@@ -71,7 +71,7 @@ export default function Monitor() {
               <Card key={t.id} effect={busy ? "beam" : "none"} className="gap-3 py-4">
                 <CardContent className="space-y-3 px-4">
                   <div className="flex items-start gap-3">
-                    <Cover src={t.cover} className="h-12 w-20 shrink-0 cursor-pointer rounded-lg" />
+                    <Cover src={t.cover} size="md" className="cursor-pointer" />
                     <div className="min-w-0 flex-1 cursor-pointer" onClick={() => go(`tasks/${t.id}`)}>
                       <div className="line-clamp-2 text-sm font-medium">{t.title}</div>
                       <div className="mt-1 flex flex-wrap gap-1.5">

@@ -57,7 +57,7 @@ function SubRow({ s }: { s: SubView }) {
   const patch = (p: unknown) => api(`/subs/${s.id}`, { method: "PATCH", body: p }).then(() => store.refreshSubs());
   return (
     <div className="flex flex-wrap items-center gap-3 px-3 py-2.5">
-      <Cover src={s.cover} className={cn("size-10 shrink-0 object-cover", s.target.type === "up" ? "rounded-full" : "rounded-lg")} />
+      <Cover src={s.cover} bare className={cn("size-10 shrink-0 object-cover", s.target.type === "up" ? "rounded-full" : "rounded-lg")} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-medium">{s.title}</span>

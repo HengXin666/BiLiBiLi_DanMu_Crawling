@@ -49,9 +49,9 @@ export default function TaskDetail({ id }: { id: string }) {
     <div className="space-y-5">
       {/* 头部 */}
       <div className="relative overflow-hidden rounded-3xl border">
-        <Cover src={t.cover} className="absolute inset-0 h-full w-full scale-110 opacity-25 blur-2xl" />
+        <Cover src={t.cover} bare className="absolute inset-0 h-full w-full scale-110 object-cover opacity-25 blur-2xl" />
         <div className="relative flex flex-col gap-4 p-5 md:flex-row md:items-center">
-          <Cover src={t.cover} className="aspect-video w-full shrink-0 rounded-xl shadow-md md:w-56" />
+          <Cover src={t.cover} size="xl" className="shadow-md" />
           <div className="min-w-0 flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge {...st} />
@@ -263,7 +263,7 @@ function HistoryTab({ an, t }: { an: Analytics | null; t: any }) {
         <div className="grid gap-4 lg:grid-cols-5">
           <ChartCard title="每一步" desc="柱: 本步新增弹幕 (左轴, 条); 线: 本步跳过的天数 (右轴, 天). 跳得越远越省请求" className="lg:col-span-3">
             <ComboChart data={rows} x="date" bars={[{ key: "added", label: "新增 (条)" }]} lines={[{ key: "jump", label: "跳过 (天)", color: "#fb7299" }]} height={280}
-              barFormatter={(v) => `${v} 条`} lineFormatter={(v) => `${v} 天`} />
+              barFormatter={(v) => `${Math.round(v)} 条`} lineFormatter={(v) => `${Math.round(v)} 天`} />
           </ChartCard>
           <Card className="lg:col-span-2">
             <CardHeader><CardTitle>爬取记录</CardTitle><CardDescription>最近 {rows.length} 步, 最新在上</CardDescription></CardHeader>

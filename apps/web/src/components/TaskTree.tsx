@@ -30,13 +30,21 @@ export function TaskTree({ tasks, groups, progress, defaultOpen = "groups", clas
   tasks: TaskView[]; groups: Map<string, Group>; progress?: Map<string, { label: string; ratio: number }>; defaultOpen?: "none" | "groups" | "all"; className?: string;
 }) {
   const tree = useMemo(() => buildTree(tasks, groups), [tasks, groups]);
+  const covers = useMemo(() => {
+    const m = new Map<string, string | null>();
+    for (const g of tree) {
+      m.set(`g:${g.id}`, g.cover ?? g.videos[0]?.cover ?? null);
+      for (const v of g.videos) { m.set(`v:${g.id}:${v.key}`, v.cover); for (const t of v.tasks) m.set(`t:${t.id}`, t.cover); }
+    }
+    return m;
+  }, [tree]);
   const nodes: TreeNode<TaskView | null>[] = useMemo(() => tree.map((g) => {
     const GI = KIND_ICON[g.kind ?? ""] ?? Film;
     const taskNode = (t: TaskView, label?: string, cover?: boolean): TreeNode<TaskView | null> => {
       const st = taskStatus(t);
       return {
         id: `t:${t.id}`, label: label ?? t.title, textValue: t.title, data: t,
-        icon: cover ? <Cover src={t.cover} className="h-7 w-11 shrink-0 rounded" /> : undefined,
+        
         trailing: (
           <div className="flex items-center gap-3">
             <StatusBadge {...st} />
@@ -50,15 +58,10 @@ export function TaskTree({ tasks, groups, progress, defaultOpen = "groups", clas
     if (single) return taskNode(g.videos[0].tasks[0], nice(g.videos[0].tasks[0]), true);
     return {
       id: `g:${g.id}`, label: g.title, textValue: g.title, data: null,
-      icon: (
-        <span className="relative shrink-0">
-          <Cover src={g.cover ?? g.videos[0]?.cover} className="h-8 w-12 rounded" />
-          <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded bg-background shadow-sm"><GI className="size-3" /></span>
-        </span>
-      ),
+      icon: <GI className="size-4" />,
       trailing: <div className="flex items-center gap-3"><span className="text-[11px] text-muted-foreground">{g.tasks.length} 个分P</span><AggCells a={aggregate(g.tasks)} /></div>,
       children: g.videos.map((v) => v.tasks.length === 1 ? taskNode(v.tasks[0], nice(v.tasks[0]), true) : {
-        id: `v:${g.id}:${v.key}`, label: v.title, textValue: v.title, icon: <Cover src={v.cover} className="h-7 w-11 shrink-0 rounded" />, data: null,
+        id: `v:${g.id}:${v.key}`, label: v.title, textValue: v.title, data: null,
         trailing: <div className="flex items-center gap-3"><span className="text-[11px] text-muted-foreground">{v.tasks.length}P</span><AggCells a={aggregate(v.tasks)} /></div>,
         children: v.tasks.map((t) => taskNode(t)),
       }),
@@ -79,9 +82,10 @@ export function TaskTree({ tasks, groups, progress, defaultOpen = "groups", clas
       className={cn("rounded-xl", className)}
       onAction={(n) => n.data && go(`tasks/${(n.data as TaskView).id}`)}
       renderLabel={(n) => (
-        <span className="min-w-0 truncate" onDoubleClick={() => n.data && go(`tasks/${(n.data as TaskView).id}`)}
+        <span className="flex min-w-0 items-center gap-2.5 py-0.5"
           onClick={(e) => { if (n.data) { e.stopPropagation(); go(`tasks/${(n.data as TaskView).id}`); } }}>
-          {n.label}
+          {covers.has(n.id) && <Cover src={covers.get(n.id)} size="xs" />}
+          <span className="min-w-0 truncate">{n.label}</span>
         </span>
       )}
       empty={<div className="py-8 text-center text-sm text-muted-foreground">没有任务</div>}

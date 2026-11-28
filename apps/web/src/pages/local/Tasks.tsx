@@ -55,7 +55,7 @@ export default function Tasks() {
       id: "title", header: "视频", accessorFn: (t) => `${t.title} ${t.videoTitle ?? ""} ${t.bvid ?? ""} ${t.cid}`,
       cell: ({ row: { original: t } }) => (
         <div className="flex min-w-[240px] items-center gap-3">
-          <Cover src={t.cover} className="h-9 w-14 shrink-0 rounded-md" />
+          <Cover src={t.cover} size="sm" />
           <div className="min-w-0">
             <div className="truncate font-medium">{t.title}</div>
             <div className="truncate text-[11px] text-muted-foreground">{t.bvid ?? ""}{t.page ? ` · P${t.page}` : ""} · cid {t.cid}</div>

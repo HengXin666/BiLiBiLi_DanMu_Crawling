@@ -194,7 +194,7 @@ export default function NewTaskSheet({ open, onOpenChange }: { open: boolean; on
             {res && (
               <>
                 <div className="flex gap-4 rounded-2xl border p-3">
-                  <Cover src={res.cover} className="h-20 w-32 shrink-0 rounded-lg" />
+                  <Cover src={res.cover} size="lg" className={res.kind === "up" ? "aspect-square w-20 rounded-full" : undefined} />
                   <div className="min-w-0 space-y-1">
                     <Badge variant="outline"><Icon className="size-3" />{KIND_LABEL[res.kind]}</Badge>
                     <div className="line-clamp-2 font-medium">{res.title}</div>

@@ -1,38 +1,96 @@
-<h1 align="center">弹幕守护 · BiliBili 历史 & 实时弹幕抓取</h1>
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="弹幕守护" width="100%">
+</p>
 
-<p align="center">把每一条弹幕, 在被刷掉之前留下来.</p>
+<p align="center">
+  <a href="#快速开始"><img src="https://img.shields.io/badge/Docker-一键启动-00a1d6?style=flat-square&logo=docker&logoColor=white"></a>
+  <img src="https://img.shields.io/badge/Node-%E2%89%A522.13-3c873a?style=flat-square&logo=node.js&logoColor=white">
+  <img src="https://img.shields.io/badge/TypeScript-核心-3178c6?style=flat-square&logo=typescript&logoColor=white">
+  <img src="https://img.shields.io/badge/UI-HX--UI%202.6-fb7299?style=flat-square">
+  <img src="https://img.shields.io/badge/版本-3.0%20α-7c83ff?style=flat-square">
+</p>
 
-> 3.0 (分支 `main-2.0`, 开发中) 是一次整体重写: 爬虫核心改为 TypeScript, 一份代码同时跑在 Docker 后端和 GitHub Actions 里; UI 全部基于 [HX-UI 2](https://github.com/HengXin666/HX-UI) 重做. 2.x 的 Python 版保留在 `legacy/`.
+<p align="center"><b>把每一条 B 站弹幕, 在被刷掉之前留下来.</b><br>后向爬取拿全历史弹幕池 · 实时监听守住新弹幕 · B 站删除了, 本地还在.</p>
 
-## 能做什么
+<p align="center">
+  <img src="docs/screenshots/dashboard.webp" width="49%" alt="总览">
+  <img src="docs/screenshots/detail-dark.webp" width="49%" alt="任务详情 (深色)">
+</p>
 
-- **历史全弹幕 (后向爬取)**: 按 "弹幕池快照里最早的非保护弹幕" 跳日期, 用尽量少的请求拿到历史池能恢复的全部弹幕 (原理见 [#14](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling/issues/14)). 中断可续, 爬完后再运行即 "补充爬取".
-- **实时监听**: 持续抓取实时弹幕池 (6 分钟一段), 自适应间隔; 每轮与上一轮对账, 找出被 B 站删除 / 被新屏蔽词刷掉的弹幕 —— 它们已经提前存在本地了.
-- **一键解析**: 单视频、多P、视频合集 (UGC season)、系列、收藏夹、番剧/影视 (含 PV 花絮)、课程、b23 短链、cid. 粘贴链接 → 勾选分P → 一次建一批任务.
-- **扫码登录 + 多账号池**: 不用再 F12 复制 SESSDATA. 每个账号独立限速与冷却, 失效自动停用, 风控自动退避.
-- **可视化**: 每日热力图、月度趋势、高能进度条、活跃时段、刷屏排行、后向爬取轨迹、监听轮次 (新增 / 删除 / 本地 vs B 站显示总数).
-- **弹幕工具 (纯前端)**: 导入 XML/JSON, 合并去重、关键词/权重过滤、统计、导出 XML/JSON/CSV.
+---
 
-## 两种用法
+## 3.0 有什么新东西
 
-### 1. 本地版 (Docker, 完全私有) —— 推荐
+> 3.0 是一次整体重写 (分支 `main-2.0`). 2.x 的 Python 后端与 Next.js 前端完整保留在 [`legacy/`](legacy/), 数据可一键迁移.
+
+| | 2.x | **3.0** |
+|---|---|---|
+| 爬虫核心 | Python, 同步请求阻塞事件循环 | **TypeScript**, 一份代码跑在 Docker 后端 / GitHub Actions / 浏览器 |
+| 历史弹幕 | 后向爬取; 续爬 / 补充爬取会逐日回退 | 后向爬取 **修复游标**, 补充爬取 ≤ 5 次请求; 登录失效 / 风控 / 网络错误分类处理 |
+| 实时弹幕 | 实验代码, 未接入 | **实时监听**: 自适应间隔, 多轮对账识别 **B站已删除** 的弹幕, 推测 **系统和谐 / 用户自删** |
+| 请求量 | 固定间隔 | **智能间隔**: 按每个视频的弹幕到达率 × 时段 × 星期学习; 全局 **每小时请求预算** + 打散 |
+| 解析 | 视频 / 多P / 番剧 | + 合集 / 系列 / 收藏夹 (含私密) / **UP 主** / 关注列表多选 / 课程 / 短链, 流式显示进度 |
+| 跟踪新增 | — | **订阅**: UP 主新投稿、合集 / 收藏夹新视频、视频补发的 **新分P**, 每天扫描, 时间打散 |
+| 登录 | F12 复制 SESSDATA | **扫码登录**, 多账号池: 独立限速、冷却、失效自动停用 |
+| 部署 | 多个 compose + GitHub Pages 前端 | **一体化 Docker** (配置页内置) · **工作流版** (Issue 触发 Actions, 零安装) |
+| 可视化 | 基础统计 | 热力图、高能进度条、爬取轨迹、监听轮次、请求量 (按账号)、疑似屏蔽词… 深色模式 |
+| 导出 | XML | XML / JSON / CSV, 按 **已删除原因** / 挤出 / 神弹幕 / 时间 / 权重 / 关键词筛选 |
+
+<details>
+<summary><b>实测数据</b> (2026-11)</summary>
+
+- 后向爬取模拟 (900 天, 池容量 40, 4 组随机种子): 拿到的弹幕 = 所有日期快照的并集 (理论上限), 请求 169–181 次, 按天爬约 900 次.
+- 新视频实测: 一个两天前发布的视频, 历史全量 **3 次请求** 完成.
+- 实时池: 同一分段不登录返回 1405 条, 登录返回 10714 条 —— 监听务必登录.
+- 智能间隔模拟 14 天: **221 轮** (固定 10 分钟需 2016 轮), 凌晨 ~130 分钟一次, 晚高峰 ~60 分钟一次.
+- 删除判定模拟 (实时池每次随机返回 50%, 60 轮): 误报 0, 真删除 10/10 被确认.
+- 2.x 数据迁移: 39 万条弹幕与凭证导入, 14/14 个旧任务自动补全封面 / BV / 时长并恢复爬取记录.
+
+</details>
+
+## 它是怎么工作的
+
+<p align="center"><img src="docs/assets/flow.svg" width="100%" alt="流程"></p>
+
+1. **后向爬取历史**: 历史接口返回 "某天结束时的弹幕池快照" (有容量上限). 从今天开始, 取快照中最早一条 *非保护* 弹幕的日期作为下一跳, 仍是同一天就退一天, 直到快照为空. 跳过所有没变化的日子 (原理见 [#14](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling/issues/14)).
+2. **补齐再监听**: 历史一次只覆盖一个连贯区间. 进入监听前自动把右边界补到现在; 进入监听后本地 "最新时间" 来自实时池, 区间判断不再成立, 只能从头重爬.
+3. **实时监听**: 每轮拉全部 6 分钟分段, 新弹幕入库; 与上一轮对账, 连续缺席到 "其实还在" 的概率 < 10⁻⁵ 且至少 4 轮、复查两次仍不在, 才判定消失. 比分段内现存最早弹幕还新的记为 **B站删除**, 其余记为 **挤出**.
+4. **智能间隔**: λ(t) = base × 时段系数 × 星期系数; 下一轮 = 让预计新弹幕累计到 40 条的时长. 冷启动按发布时长给先验, 有删除时收紧, 总量超预算时统一放大.
+
+<p align="center">
+  <img src="docs/screenshots/guide.webp" width="49%" alt="教程">
+  <img src="docs/screenshots/monitor-dark.webp" width="49%" alt="实时监听 (深色)">
+</p>
+
+## 快速开始
+
+### 本地版 (Docker, 推荐)
 
 ```bash
-git clone -b main-2.0 https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling.git && cd BiLiBiLi_DanMu_Crawling
+git clone -b main-2.0 https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling.git
+cd BiLiBiLi_DanMu_Crawling
 docker compose up -d --build
-# 打开 http://localhost:28299
+# 打开 http://localhost:28299 → 账号 → 扫码登录 → 新建任务
 ```
 
-一个镜像包含后端和全部配置页面, 数据在 `./data/bdc.sqlite`. 设置环境变量 `BDC_TOKEN` 可开启访问令牌. 2.x 的数据目录挂到 `/legacy` 后可在 "设置 → 导入旧版数据" 一键迁移 (含凭证).
+- 数据: `./data/bdc.sqlite`; 设置 `BDC_TOKEN` 开启访问令牌.
+- 从 2.x 迁移: 把旧的 `config` 目录挂到 `/legacy` (compose 里已写好), 在 **设置 → 导入旧版数据** 一键导入.
 
-### 2. 工作流版 (零安装, GitHub Actions 代跑)
+### 工作流版 (零安装)
 
-前端 (GitHub Pages) 只显示工作流方案: 贴链接 → 打开预填好的 Issue → 点 Create. Actions 自动运行:
-需要登录时 runner 生成二维码, 前端实时显示, 用 B 站 App 扫码即可 (凭证只在 runner 内存中, 日志打码, 不进 Issue);
-进度实时回写到 Issue 的状态卡片和前端页面; 完成 / 失败 / 发现删除时机器人 @ 你, GitHub 发邮件和 App 推送; 结果以 Artifact 下载.
-选择 "历史 + 监听" 后由定时任务 `bdc-monitor.yml` 持续监听. Issue 里可用 `/status` `/retry` `/export` `/stop`.
+前端 (GitHub Pages) 只显示工作流方案: 贴链接 → 打开预填好的 Issue → 点 **Create**.
+GitHub Actions 自动运行; 需要登录时 runner 生成二维码, 页面实时显示, B 站 App 扫一下即可 (凭证只在 runner 内存中, 日志打码).
+完成 / 失败 / 发现删除时机器人在 Issue 里 @ 你, GitHub 发邮件和 App 推送. Issue 内可用 `/status` `/retry` `/export` `/stop`.
 
-自建: Fork 本仓库 → (可选) 添加 Secret `BDC_STATE_KEY` 用于续跑时加密保存凭证 → 手动运行 `构建工作流版前端` 发布 Pages.
+自建: Fork → (可选) 添加 Secret `BDC_STATE_KEY` (续跑时加密保存凭证) → 手动运行 **构建工作流版前端**.
+
+## 截图
+
+| 爬取任务 (收藏夹 → 稿件 → 分P) | 爬取过程 |
+|---|---|
+| ![](docs/screenshots/tasks.webp) | ![](docs/screenshots/history.webp) |
+| **新建任务 (流式解析)** | **导出筛选** |
+| ![](docs/screenshots/newtask.webp) | ![](docs/screenshots/export.webp) |
 
 ## 开发
 
@@ -40,17 +98,19 @@ docker compose up -d --build
 pnpm install
 pnpm --filter @bdc/server dev     # 后端 http://localhost:28299
 pnpm --filter @bdc/web dev        # 前端 http://localhost:5173 (代理 /api)
-pnpm test                         # 核心算法测试 (含后向爬取的完整性验证)
+pnpm test                         # 核心测试: 后向爬取完整性 / 删除判定 / 智能间隔 / WBI
 pnpm --filter @bdc/action demo -- <链接>   # 本机模拟一次 Issue 工作流
 ```
 
 | 目录 | 内容 |
 |---|---|
-| `packages/core` | 爬虫核心: protobuf 解码、B 站接口与错误分类、凭证池、链接解析、后向历史爬取、实时监听、导出、工作流协议 |
-| `apps/server` | Node 后端 (Hono + node:sqlite), REST + SSE, 任务调度, 旧数据导入, 托管前端 |
-| `apps/web` | Vite + React 19 + HX-UI 2.6.0 (锁定在 `vendor/hx-ui-2.6.0.tgz`, 统一经 `src/ui.ts` 引用) |
-| `apps/action` | GitHub Actions 侧脚本 (Issue 工作流 / 定时监听) |
+| `packages/core` | 爬虫核心: protobuf、接口与错误分类、凭证池、解析、后向爬取、实时监听、智能间隔、WBI、导出、工作流协议 |
+| `apps/server` | Hono + node:sqlite: REST + SSE、统一调度与请求预算、订阅、旧数据导入与回填、托管前端 |
+| `apps/web` | Vite + React 19 + HX-UI 2.6.0 (锁定在 `vendor/`, 统一经 `src/ui.ts` 引用); 本地版 / 工作流版两种构建 |
+| `apps/action` | GitHub Actions 脚本 (Issue 工作流 / 定时监听) |
 | `legacy/` | 2.x Python 后端与 Next.js 前端 (只读保留) |
+
+设计与实测记录见 [`docs/v3-design.md`](docs/v3-design.md).
 
 ## 许可证
 
@@ -62,6 +122,7 @@ pnpm --filter @bdc/action demo -- <链接>   # 本机模拟一次 Issue 工作�
 
 - [哔哩哔哩 - API 收集整理](https://github.com/SocialSisterYi/bilibili-API-collect)
 - BiliPlus 全弹幕下载器的思路
+- [HX-UI](https://github.com/HengXin666/HX-UI)
 
 ## 更新日志 (2.x 及以前)
 

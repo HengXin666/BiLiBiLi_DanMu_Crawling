@@ -1,6 +1,6 @@
 services:
   bilibili-danmu:
-    build: .
+    build: .                     # 发版后也可以直接用镜像: ghcr.io/hengxin666/bilibili-danmu-crawling:3
     image: bilibili-danmu-crawling:3
     container_name: bilibili-danmu
     ports:

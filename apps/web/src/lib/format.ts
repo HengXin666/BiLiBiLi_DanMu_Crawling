@@ -3,7 +3,7 @@ export const fmtNum = (n: number | null | undefined) => (n == null ? "—" : nf.
 export function fmtCompact(n: number): string {
   if (n >= 1e8) return `${(n / 1e8).toFixed(n >= 1e9 ? 0 : 1)}亿`;
   if (n >= 1e4) return `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)}万`;
-  return nf.format(n);
+  return nf.format(Math.round(n));
 }
 const pad = (n: number) => String(n).padStart(2, "0");
 /** unix 秒 -> 北京时间 */

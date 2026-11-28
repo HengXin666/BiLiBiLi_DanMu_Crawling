@@ -98,14 +98,24 @@ export function Empty({ icon: Icon, title, desc, action }: { icon: React.Compone
   );
 }
 
-export function Cover({ src, className }: { src?: string | null; className?: string }) {
+const COVER_SIZE = {
+  xs: "w-12 rounded",        // 树 / 列表行
+  sm: "w-16 rounded-md",     // 表格行
+  md: "w-24 rounded-lg",     // 卡片
+  lg: "w-32 rounded-lg",     // 解析预览
+  xl: "w-full rounded-xl md:w-60", // 详情页头图
+} as const;
+
+/** 视频封面: 所有地方统一 16:10 比例, 只按 size 改宽度 */
+export function Cover({ src, size = "sm", className, bare }: { src?: string | null; size?: keyof typeof COVER_SIZE; className?: string; bare?: boolean }) {
+  const box = bare ? className : cn("aspect-[16/10] shrink-0 overflow-hidden", COVER_SIZE[size], className);
   if (!src || src.includes("transparent.png")) return (
-    <div className={cn("grid place-items-center bg-gradient-to-br from-[#00a1d6]/15 to-[#fb7299]/15", className)}>
-      <svg viewBox="0 0 24 24" className="size-1/2 max-h-6 max-w-6 text-[#00a1d6]/50" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><rect x="3" y="7" width="18" height="13" rx="3.5" /><path d="M8 3l3 4M16 3l-3 4" /><path d="M9 12.5v2M15 12.5v2" /></svg>
+    <div className={cn("grid place-items-center bg-gradient-to-br from-[#00a1d6]/15 to-[#fb7299]/15", box)}>
+      <svg viewBox="0 0 24 24" className="size-1/2 max-h-6 max-w-6 text-[#00a1d6]/60" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><rect x="3" y="7" width="18" height="13" rx="3.5" /><path d="M8 3l3 4M16 3l-3 4" /><path d="M9 12.5v2M15 12.5v2" /></svg>
     </div>
   );
-  const s = src.replace(/^http:/, "https:");
-  return <img src={`${s}@320w_200h_1c.webp`} referrerPolicy="no-referrer" loading="lazy" alt="" className={cn("object-cover", className)} onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />;
+  const u = src.replace(/^http:/, "https:");
+  return <img src={`${u}@320w_200h_1c.webp`} referrerPolicy="no-referrer" loading="lazy" alt="" className={cn("bg-muted object-cover", box)} onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />;
 }
 
 export function Github({ className }: { className?: string }) {

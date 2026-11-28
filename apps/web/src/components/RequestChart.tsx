@@ -25,8 +25,8 @@ export function RequestChart({ minutes = 30, height = 240, tick }: { minutes?: n
       height={height}
       bars={accounts.map((a, i) => ({ key: a, label: a, color: a === "匿名" ? "var(--muted-foreground)" : COLORS[i % COLORS.length] }))}
       lines={[{ key: "累计", label: `累计 (${minutes} 分钟)`, color: "#fb7299" }]}
-      barFormatter={(v) => String(v)}
-      lineFormatter={(v) => String(v)}
+      barFormatter={(v) => String(Math.round(v))}
+      lineFormatter={(v) => String(Math.round(v))}
     />
   );
 }
