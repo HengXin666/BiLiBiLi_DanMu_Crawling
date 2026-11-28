@@ -1,168 +1,69 @@
-<h1 align="center" style="color:yellow">BiliBili历史全弹幕获取</h1>
+<h1 align="center">弹幕守护 · BiliBili 历史 & 实时弹幕抓取</h1>
 
-## 一、项目简介 💬
+<p align="center">把每一条弹幕, 在被刷掉之前留下来.</p>
 
-**BiliBili 历史全弹幕获取器**
+> 3.0 (分支 `main-2.0`, 开发中) 是一次整体重写: 爬虫核心改为 TypeScript, 一份代码同时跑在 Docker 后端和 GitHub Actions 里; UI 全部基于 [HX-UI 2](https://github.com/HengXin666/HX-UI) 重做. 2.x 的 Python 版保留在 `legacy/`.
 
-- 📌 **历史全弹幕获取**: 内部爬取算法可在 **最少请求次数**下完成抓取, 并 **保证不丢失任何弹幕**.<sup>`[1]`</sup>
-- 🔑 **多 Cookies 支持**: 可从 Cookies 池中随机选择一个作为请求凭证, **降低请求间隔**并提升抓取效率.<sup>`[2]`</sup>
-- 🎥 **多类型视频支持**: 单视频、多 P 视频及番剧, 输入链接即可开始抓取
-- 🗂️ **多任务管理**: 保存任务进度和爬取数据, 可按需启动或暂停任务
-- 🛠️ **弹幕数据处理**:
-    - 🔄 格式转换
-    - 🧹 合并重复弹幕
-    - 📊 统计分析(出现次数最多的内容、发言最多的用户 ID)
-- 🐳 **Docker 部署**: 提供 Docker-Compose / DockerFile 一键私有部署方案(后端)
+## 能做什么
 
-> **附注**:
->
-> `[1]`: 原理详见 [#14](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling/issues/14) *(方法受 BiliPlus 全弹幕下载器启发)*
-> 
-> `[2]`: 使用多个 Cookies 轮流请求, 相当于多个账号交替访问。每个账号保持正常访问频率, 但整体请求速度更快, 从而有效降低被 B 站封禁的风险
+- **历史全弹幕 (后向爬取)**: 按 "弹幕池快照里最早的非保护弹幕" 跳日期, 用尽量少的请求拿到历史池能恢复的全部弹幕 (原理见 [#14](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling/issues/14)). 中断可续, 爬完后再运行即 "补充爬取".
+- **实时监听**: 持续抓取实时弹幕池 (6 分钟一段), 自适应间隔; 每轮与上一轮对账, 找出被 B 站删除 / 被新屏蔽词刷掉的弹幕 —— 它们已经提前存在本地了.
+- **一键解析**: 单视频、多P、视频合集 (UGC season)、系列、收藏夹、番剧/影视 (含 PV 花絮)、课程、b23 短链、cid. 粘贴链接 → 勾选分P → 一次建一批任务.
+- **扫码登录 + 多账号池**: 不用再 F12 复制 SESSDATA. 每个账号独立限速与冷却, 失效自动停用, 风控自动退避.
+- **可视化**: 每日热力图、月度趋势、高能进度条、活跃时段、刷屏排行、后向爬取轨迹、监听轮次 (新增 / 删除 / 本地 vs B 站显示总数).
+- **弹幕工具 (纯前端)**: 导入 XML/JSON, 合并去重、关键词/权重过滤、统计、导出 XML/JSON/CSV.
 
-## 二、功能展示 🎬
+## 两种用法
 
-<div align="center">
+### 1. 本地版 (Docker, 完全私有) —— 推荐
 
-[点击: 访问前端 (Github-Page)](https://hengxin666.github.io/BiLiBiLi_DanMu_Crawling/)
-
-</div>
-
-- 主页:
-
-    > ![主页](dev/img/HX_2025-08-21_21-53-55.png)
-
-- 爬虫页面:
-
-    > ![爬虫页面](dev/img/HX_2025-08-21_21-52-23.png)
-
-- 添加爬取任务页面: (支持番剧、多P视频)
-
-    > ![添加爬取任务页面](dev/img/HX_2025-08-21_21-59-05.png)
-
-- 爬虫页面 (多P则显示多个列表项):
-
-    > ![爬虫页面 (多P则显示多个列表项)](dev/img/HX_2025-08-21_22-00-14.png)
-
-- 配置凭证 (该配置是全局共享的):
-
-    > ![配置凭证](dev/img/HX_2025-08-21_21-54-54.png)
-
-- 导出弹幕 (支持进一步的弹幕处理):
-
-    > ![导出弹幕, 并且进行处理](dev/img/HX_2025-08-21_22-01-16.png)
-
-- 弹幕处理界面 (可通过文件导入):
-
-    > ![弹幕处理界面](dev/img/HX_2025-08-21_22-07-29.png)
-
-- 弹幕处理 (弹幕文件详情):
-
-    > ![弹幕处理(弹幕文件详情)](dev/img/HX_2025-08-21_22-09-21.png)
-
-- 弹幕处理 (格式转换, 可导出多种弹幕格式):
-
-    > ![弹幕处理界面-格式转换](dev/img/HX_2025-08-21_22-11-02.png)
-
-## 三、使用说明
-### 3.1 部署说明
-
-推荐使用 `docker-compose.yaml` 进行部署:
-
-> 0. 请自行安装 `docker` 以及 `docker-compose` 环境.
-
-1. 把下面内容保存为 `docker-compose.yaml` (注释说明处, 可自行修改)
-
-```yaml
-services:
-  bilibili-danmu:
-    image: alpine:3.18
-    container_name: bilibili-danmu
-    working_dir: /app
-    environment:
-      LANG: "C.UTF-8"
-      TZ: "Asia/Shanghai"
-    volumes:
-      # 挂载的文件路径 ./config 可以修改到您需要的地方. 以存储爬取的缓存、日志、结果
-      - ./config:/app/config
-    ports:
-      # 端口映射. 默认是 28299 端口; 如果需要, 可自行修改
-      - "28299:28299"
-    command: >
-      sh -c "
-      apk add --no-cache git python3 py3-pip curl;
-      pip install --upgrade pip;
-      pip install uv==0.7.0;
-      if [ ! -d /app/BiLiBiLi_DanMu_Crawling ]; then
-        git clone https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling.git /app/BiLiBiLi_DanMu_Crawling;
-      else
-        cd /app/BiLiBiLi_DanMu_Crawling && git pull;
-      fi;
-      cd /app/BiLiBiLi_DanMu_Crawling/py;
-      uv sync --frozen --no-cache;
-      uv run main.py -c /app/config
-      "
-    restart: unless-stopped
+```bash
+git clone -b main-2.0 https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling.git && cd BiLiBiLi_DanMu_Crawling
+docker compose up -d --build
+# 打开 http://localhost:28299
 ```
 
-2. 执行命令 `docker-compose up -d`, 然后稍等片刻. 即完成后端的部署.
+一个镜像包含后端和全部配置页面, 数据在 `./data/bdc.sqlite`. 设置环境变量 `BDC_TOKEN` 可开启访问令牌. 2.x 的数据目录挂到 `/legacy` 后可在 "设置 → 导入旧版数据" 一键迁移 (含凭证).
 
-<!-- @todo 编写 Docker File 部署教程 -->
+### 2. 工作流版 (零安装, GitHub Actions 代跑)
 
-### 3.2 前端操作
+前端 (GitHub Pages) 只显示工作流方案: 贴链接 → 打开预填好的 Issue → 点 Create. Actions 自动运行:
+需要登录时 runner 生成二维码, 前端实时显示, 用 B 站 App 扫码即可 (凭证只在 runner 内存中, 日志打码, 不进 Issue);
+进度实时回写到 Issue 的状态卡片和前端页面; 完成 / 失败 / 发现删除时机器人 @ 你, GitHub 发邮件和 App 推送; 结果以 Artifact 下载.
+选择 "历史 + 监听" 后由定时任务 `bdc-monitor.yml` 持续监听. Issue 里可用 `/status` `/retry` `/export` `/stop`.
 
-1. 进入前端: https://hengxin666.github.io/BiLiBiLi_DanMu_Crawling/
+自建: Fork 本仓库 → (可选) 添加 Secret `BDC_STATE_KEY` 用于续跑时加密保存凭证 → 手动运行 `构建工作流版前端` 发布 Pages.
 
-> [!TIP]
-> 前端是静态网页, 不保存任何数据. 需要连接后端, 才可以继续操作.
+## 开发
 
-2. 进入填写后端的 `http://ip:端口`, 然后即可操作
+```bash
+pnpm install
+pnpm --filter @bdc/server dev     # 后端 http://localhost:28299
+pnpm --filter @bdc/web dev        # 前端 http://localhost:5173 (代理 /api)
+pnpm test                         # 核心算法测试 (含后向爬取的完整性验证)
+pnpm --filter @bdc/action demo -- <链接>   # 本机模拟一次 Issue 工作流
+```
 
-### 3.3 获取凭证
+| 目录 | 内容 |
+|---|---|
+| `packages/core` | 爬虫核心: protobuf 解码、B 站接口与错误分类、凭证池、链接解析、后向历史爬取、实时监听、导出、工作流协议 |
+| `apps/server` | Node 后端 (Hono + node:sqlite), REST + SSE, 任务调度, 旧数据导入, 托管前端 |
+| `apps/web` | Vite + React 19 + HX-UI 2.6.0 (锁定在 `vendor/hx-ui-2.6.0.tgz`, 统一经 `src/ui.ts` 引用) |
+| `apps/action` | GitHub Actions 侧脚本 (Issue 工作流 / 定时监听) |
+| `legacy/` | 2.x Python 后端与 Next.js 前端 (只读保留) |
 
-1. 登录网页版B站
-
-2. 点击键盘F12, 进入浏览器审查界面
-
-3. 如下操作:
-
-![](dev/img/Clip_2024-10-25_14-53-03.png)
-
-4. 复制到前端的全局配置中进行添加.
-
-## 四、代码构建
-
-- [Python 服务端](./py/README.md)
-
-- [Web 前端](./web/README.md)
-
-## 五、问题反馈
-
-- 您可以提`Issues`, 我几乎都会看的qwq..
-
-## 六、许可证
-
-简单地说:
+## 许可证
 
 - 不允许商用行为
-
 - 产生不良后果, 与作者无关
-
 - 必要时, 请标明出处
 
-## 七、致谢
-### 7.1 感谢开源项目
+## 致谢
+
 - [哔哩哔哩 - API 收集整理](https://github.com/SocialSisterYi/bilibili-API-collect)
+- BiliPlus 全弹幕下载器的思路
 
-### 7.2 感谢各位项目支持者
-
-感谢各位的支持, 如果喜欢的话可以点一个`Start`吗?
-
-[![Stargazers repo roster for @HengXin666/BiLiBiLi_DanMu_Crawling](https://reporoster.com/stars/HengXin666/BiLiBiLi_DanMu_Crawling)](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling/stargazers)
-
-[![Forkers repo roster for @HengXin666/BiLiBiLi_DanMu_Crawling](https://reporoster.com/forks/HengXin666/BiLiBiLi_DanMu_Crawling)](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling/network/members)
-
-## 八、更新日志
+## 更新日志 (2.x 及以前)
 
 - [2025-08-21 22:36:59] [V2.0.20] **V2.0 第一个正式版本**! 完成所有预期功能, 通过支持 Docker 部署.
 

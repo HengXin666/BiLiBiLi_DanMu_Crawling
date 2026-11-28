@@ -1,0 +1,13 @@
+{
+  "name": "@bdc/action",
+  "version": "3.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/main.js --external:node:sqlite --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "demo": "tsx src/main.ts demo",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": { "@bdc/core": "workspace:*", "qrcode": "^1.5.4" },
+  "devDependencies": { "@types/qrcode": "^1.5.5" }
+}

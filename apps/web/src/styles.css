@@ -1,0 +1,14 @@
+@import "tailwindcss";
+@import "@hx/ui/tailwind.css";
+@import "@hx/ui/fonts.css";
+@source "./**/*.{ts,tsx}";
+
+:root { --bili: #fb7299; }
+html, body, #root { height: 100%; }
+body { font-feature-settings: "tnum" 1; }
+.tabular { font-variant-numeric: tabular-nums; }
+.bili-gradient { background-image: linear-gradient(135deg, #fb7299 0%, var(--brand, #6366f1) 100%); }
+.text-gradient { background-image: linear-gradient(90deg, #fb7299, var(--brand, #6366f1)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.log-line { font-family: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace; }
+@keyframes dm-fly { from { transform: translateX(100%); } to { transform: translateX(-120%); } }
+.dm-fly { animation: dm-fly linear infinite; white-space: nowrap; will-change: transform; }

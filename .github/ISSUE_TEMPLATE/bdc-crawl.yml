@@ -1,0 +1,48 @@
+name: 弹幕抓取请求
+description: 一般由「弹幕守护」前端自动生成. 提交后 GitHub Actions 会自动爬取, 并通过评论通知你 (GitHub 会发邮件 / App 推送).
+title: "[弹幕] "
+labels: ["bdc", "bdc:queued"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交后几十秒内机器人会在下面回复一张**状态卡片**. 需要登录时会给出二维码 (在前端页面上扫更方便).
+        你的 B 站凭证只在 Actions 运行内存中使用, 不会出现在 Issue 或日志里.
+  - type: textarea
+    id: links
+    attributes:
+      label: 视频链接
+      description: 一行一个. 支持视频 / 多P / 合集 / 系列 / 收藏夹 / 番剧 / 课程 / b23 短链 / cid
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 模式
+      options: ["历史全量", "历史 + 实时监听", "仅实时监听"]
+      default: 0
+    validations:
+      required: true
+  - type: dropdown
+    id: login
+    attributes:
+      label: 登录方式
+      options: ["扫码登录 (推荐)", "不登录 (只能抓实时弹幕池)"]
+      default: 0
+  - type: dropdown
+    id: notify
+    attributes:
+      label: 通知
+      options: ["完成和出错时", "检测到弹幕被删除时立即通知", "每日摘要", "只在完成时"]
+      default: 0
+  - type: input
+    id: range
+    attributes:
+      label: 时间范围 (可选)
+      placeholder: "2020-01-01 ~ 2024-12-31, 留空 = 全部"
+  - type: input
+    id: request
+    attributes:
+      label: 请求编号
+      description: 前端自动生成, 用来在页面上追踪进度, 请勿修改

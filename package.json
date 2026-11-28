@@ -1,0 +1,23 @@
+{
+  "name": "bilibili-danmu-crawling",
+  "version": "3.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter @bdc/server --filter @bdc/web dev",
+    "build": "pnpm --filter @bdc/web build && pnpm --filter @bdc/server build && pnpm --filter @bdc/action build",
+    "build:pages": "pnpm --filter @bdc/web build:workflow",
+    "start": "node apps/server/dist/server.js",
+    "test": "pnpm --filter @bdc/core test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "esbuild": "^0.25.12",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

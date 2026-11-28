@@ -1,0 +1,14 @@
+{
+  "name": "@bdc/core",
+  "version": "3.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": { "typescript": "^5.9.3", "@types/node": "^24.7.0" }
+}

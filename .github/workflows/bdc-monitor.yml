@@ -1,0 +1,78 @@
+# 工作流模式的实时监听: 定时唤醒, 对打了 bdc:monitor 标签的 Issue 各 "听" 几分钟.
+# 注意: GitHub 的定时任务在仓库 60 天无活动后会被暂停; 高峰期可能延迟几分钟.
+name: 弹幕实时监听
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  actions: read
+  contents: read
+
+concurrency:
+  group: bdc-monitor
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
+      - id: plan
+        run: node apps/action/dist/main.js plan
+
+  listen:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BDC_ISSUE: ${{ matrix.issue }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
+      - uses: actions/download-artifact@v4
+        with:
+          name: bdc-state-${{ matrix.issue }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .bdc/state
+      - id: run
+        run: node apps/action/dist/main.js monitor
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bdc-state-${{ matrix.issue }}
+          path: .bdc/state
+          retention-days: 30
+          include-hidden-files: true
+      - id: result
+        if: steps.run.outputs.has_results == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bdc-result-${{ matrix.issue }}-${{ github.run_id }}
+          path: .bdc/out
+          retention-days: 7
+      - if: steps.result.outputs.artifact-url != ''
+        env:
+          ARTIFACT_URL: ${{ steps.result.outputs.artifact-url }}
+        run: node apps/action/dist/main.js finalize

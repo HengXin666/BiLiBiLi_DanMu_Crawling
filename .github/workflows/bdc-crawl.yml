@@ -1,0 +1,75 @@
+# 工作流模式: 由 Issue 触发的弹幕抓取. 只响应 issues / issue_comment / 手动续跑, 不会因 push 运行.
+# 可选仓库 Secret: BDC_STATE_KEY (任意长字符串) -> 续跑时加密保存登录凭证, 不设则续跑需要重新扫码.
+name: 弹幕抓取 (Issue)
+
+on:
+  issues:
+    types: [opened, reopened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue 编号 (续跑)
+        required: true
+
+permissions:
+  issues: write
+  actions: write
+  contents: read
+
+concurrency:
+  group: bdc-${{ github.event.issue.number || inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  crawl:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && (startsWith(github.event.issue.title, '[弹幕]') || contains(github.event.issue.labels.*.name, 'bdc'))) ||
+      (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/') && contains(github.event.issue.labels.*.name, 'bdc'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BDC_STATE_KEY: ${{ secrets.BDC_STATE_KEY }}
+      BDC_ISSUE: ${{ github.event.issue.number || inputs.issue }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile --filter @bdc/action... && pnpm --filter @bdc/action build
+      - id: prep
+        run: node apps/action/dist/main.js prepare
+      - if: steps.prep.outputs.proceed == 'true' && steps.prep.outputs.state_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: bdc-state-${{ env.BDC_ISSUE }}
+          run-id: ${{ steps.prep.outputs.state_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .bdc/state
+      - id: run
+        if: steps.prep.outputs.proceed == 'true'
+        env:
+          BDC_COMMAND: ${{ steps.prep.outputs.command }}
+        run: node apps/action/dist/main.js run
+      - if: steps.prep.outputs.proceed == 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bdc-state-${{ env.BDC_ISSUE }}
+          path: .bdc/state
+          retention-days: 30
+          include-hidden-files: true
+      - id: result
+        if: steps.run.outputs.has_results == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bdc-result-${{ env.BDC_ISSUE }}-${{ github.run_id }}
+          path: .bdc/out
+          retention-days: 30
+      - if: steps.prep.outputs.proceed == 'true' && always()
+        env:
+          ARTIFACT_URL: ${{ steps.result.outputs.artifact-url }}
+          RUN_FINISHED: ${{ steps.run.outputs.finished }}
+        run: node apps/action/dist/main.js finalize

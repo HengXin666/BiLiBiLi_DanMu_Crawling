@@ -1,27 +1,15 @@
 services:
   bilibili-danmu:
-    image: alpine:3.18  # 使用官方 Alpine 最新稳定版本
+    build: .
+    image: bilibili-danmu-crawling:3
     container_name: bilibili-danmu
-    working_dir: /app
-    environment:
-      LANG: "C.UTF-8"
-      TZ: "Asia/Shanghai"
-    volumes:
-      - ./config:/app/config
     ports:
-      - "28299:28299"
-    command: >
-      sh -c "
-      apk add --no-cache git python3 py3-pip curl;
-      pip install --upgrade pip;
-      pip install uv==0.7.0;
-      if [ ! -d /app/BiLiBiLi_DanMu_Crawling ]; then
-        git clone https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling.git /app/BiLiBiLi_DanMu_Crawling;
-      else
-        cd /app/BiLiBiLi_DanMu_Crawling && git pull;
-      fi;
-      cd /app/BiLiBiLi_DanMu_Crawling/py;
-      uv sync --frozen --no-cache;
-      uv run main.py -c /app/config
-      "
+      - "28299:28299"            # 打开 http://localhost:28299 即可使用 (配置页面已内置)
+    volumes:
+      - ./data:/data             # 数据库 (弹幕 / 任务 / 账号)
+      - ./config:/legacy:ro      # 可选: 2.x 旧版的数据目录, 在 "设置 → 导入旧版数据" 里一键导入
+    environment:
+      TZ: Asia/Shanghai
+      BDC_LEGACY_DIR: /legacy/reqData
+      # BDC_TOKEN: change-me     # 设置后访问页面需要输入这个令牌
     restart: unless-stopped
