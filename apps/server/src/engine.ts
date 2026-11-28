@@ -3,7 +3,7 @@ import {
   BiliClient, CookiePool, Resolver, runHistory, runRealtimeRound, nextInterval, defaultHistoryState, defaultMonitorState,
   nowSec, BiliError, type Account, type HistoryState, type MonitorState, type Resolved, type VideoItem,
 } from "@bdc/core";
-import { type DB, SqliteStore, tx } from "./db.ts";
+import { type DB, SqliteStore, tx, classifyDeletions } from "./db.ts";
 import { hub } from "./events.ts";
 
 export interface Settings {
@@ -39,7 +39,9 @@ export class Engine {
   private queue: string[] = [];
   private timers = new Map<string, NodeJS.Timeout>();
   /** 最近请求 (仪表盘用) */
-  readonly reqLog: { t: number; ok: boolean; ms: number }[] = [];
+  readonly reqLog: { t: number; ok: boolean; ms: number; account: string | null }[] = [];
+  readonly startedAt = Date.now();
+  totalRequests = 0;
 
   constructor(readonly db: DB) {
     this.settings = { ...DEFAULT_SETTINGS, ...this.getSetting("settings", {}) };
@@ -52,8 +54,9 @@ export class Engine {
     this.client = new BiliClient({
       pool: this.pool,
       onRequest: (i) => {
-        this.reqLog.push({ t: Date.now(), ok: i.ok, ms: i.ms });
-        if (this.reqLog.length > 2000) this.reqLog.splice(0, this.reqLog.length - 2000);
+        this.totalRequests++;
+        this.reqLog.push({ t: Date.now(), ok: i.ok, ms: i.ms, account: i.account });
+        if (this.reqLog.length > 20000) this.reqLog.splice(0, this.reqLog.length - 20000);
         hub.emitEvent({ type: "request", ok: i.ok, ms: i.ms, account: i.account, path: new URL(i.url).pathname, error: i.error });
       },
     });
@@ -135,8 +138,8 @@ export class Engine {
 
   /* ------------------------------------------------ 任务 */
 
-  resolve(text: string): Promise<Resolved> {
-    return new Resolver(this.client).resolveMany(text);
+  resolve(text: string, opts: { account?: string; onProgress?: (p: import("@bdc/core").ResolveProgress) => void; signal?: AbortSignal } = {}): Promise<Resolved> {
+    return new Resolver(this.client, opts.signal, { account: opts.account || undefined, onProgress: opts.onProgress }).resolveMany(text);
   }
 
   createTasks(input: {
@@ -217,10 +220,18 @@ export class Engine {
 
   /* ---------- 历史 ---------- */
 
-  startHistory(id: string, opts: { restart?: boolean } = {}) {
+  /**
+   * 历史爬取是 "一次一个连贯区间". 开始实时监听后, 本地最新弹幕的时间被实时池打散,
+   * 再用 "本地最新时间 → 现在" 做补充爬取就不成立了, 所以监听过的任务只能从头重爬 (restart).
+   */
+  startHistory(id: string, opts: { restart?: boolean } = {}): { ok: boolean; reason?: string } {
     const r = this.row(id);
-    if (!r) return;
-    if (this.running.get(id)?.kind === "history" || this.queue.includes(id)) return;
+    if (!r) return { ok: false, reason: "任务不存在" };
+    const h0: HistoryState = JSON.parse(r.history);
+    const m0: MonitorState = JSON.parse(r.monitor);
+    if (!opts.restart && h0.completedOnce && !h0.cursor && m0.rounds > 0)
+      return { ok: false, reason: "这个任务已经进入过实时监听, 历史区间已被打散, 不能再做补充爬取. 需要的话请选择 '从头重爬'." };
+    if (this.running.get(id)?.kind === "history" || this.queue.includes(id)) return { ok: true };
     if (opts.restart) {
       const h: HistoryState = { ...JSON.parse(r.history), cursor: null, completedOnce: false, phase: "idle" };
       this.saveState(id, { history: h, ratio: 0 });
@@ -228,6 +239,7 @@ export class Engine {
     this.queue.push(id);
     this.emitTask(id);
     this.pump();
+    return { ok: true };
   }
 
   pauseHistory(id: string) {
@@ -293,9 +305,17 @@ export class Engine {
     this.saveState(id, { monitor: m });
     if (enabled) {
       const h: HistoryState = JSON.parse(r.history);
-      // 历史爬完很久了: 先补一轮历史, 再进入监听 (历史跑完会自动接上监听)
-      if (h.completedOnce && h.lastRunAt && nowSec() - h.lastRunAt > 86400 && !this.running.has(id)) {
-        this.log(id, "info", "距上次历史爬取已超过 1 天, 先补充历史弹幕再开始监听");
+      const now = nowSec();
+      // 进入监听前把历史区间补齐到 "现在": 选过右边界, 或者历史跑完已经过了一段时间.
+      // 只能在第一轮监听之前做 (之后区间会被实时池打散, 见 startHistory 的说明).
+      const gap = h.completedOnce && m.rounds === 0 && ((h.range[1] && h.range[1] < now - 3600) || (h.lastRunAt && now - h.lastRunAt > 3600));
+      if (gap && !this.running.has(id)) {
+        this.log(id, "info", `进入实时监听前, 先把历史补齐到现在 (${h.range[1] ? "之前选择的右边界之后" : "上次爬取之后"} 的弹幕)`);
+        // 选过右边界: 以 "右边界前一天" 为左边界爬到现在; 否则按本地最新弹幕做补充爬取
+        const nh: HistoryState = h.range[1]
+          ? { ...h, cursor: null, completedOnce: false, range: [h.range[1] - 86400, 0] }
+          : { ...h, cursor: null };
+        this.saveState(id, { history: nh });
         this.startHistory(id);
       } else this.scheduleMonitor(id, 1);
     }
@@ -345,10 +365,12 @@ export class Engine {
       this.db.prepare("INSERT INTO rounds(task_id,at,added,deleted,evicted,recovered,fetched,bili_count,local_count,ms,interval) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
         .run(id, res.at, res.added, res.deleted, res.evicted, res.recovered, res.fetched, res.biliCount, local, res.ms, interval);
       this.saveState(id, { monitor: m, biliCount: res.biliCount, special: res.special });
+      if (res.deleted) classifyDeletions(this.db, r.cid, res.at);
       const parts = [`实时池 ${res.segments} 段 ${res.fetched} 条`, `新入库 ${res.added}`, `其中新发送 ${res.fresh}`];
-      if (res.deleted) parts.push(`⚠ 抢救下 ${res.deleted} 条已被删除/屏蔽的弹幕`);
+      if (res.deleted) parts.push(`⚠ B站删除了 ${res.deleted} 条 (本地已保存)`);
       if (res.evicted) parts.push(`挤出 ${res.evicted}`);
       if (res.recovered) parts.push(`恢复 ${res.recovered}`);
+      if (res.rechecks) parts.push(`为确认删除复查 ${res.rechecks} 次`);
       this.log(id, res.deleted ? "warn" : "info", `${parts.join(", ")}; 下一轮 ${Math.round(interval / 60)} 分钟后`);
       this.running.delete(id);
       this.scheduleMonitor(id, interval);
@@ -402,6 +424,34 @@ export class Engine {
     setInterval(() => this.pruneLogs(), 3600_000).unref();
   }
 
+  /** 最近 N 分钟每个账号每分钟的请求数 + 累计 */
+  requestSeries(minutes = 30) {
+    const now = Date.now();
+    const start = Math.floor(now / 60000) - minutes + 1;
+    const names = new Map(this.pool.list().map((a) => [a.id, a.uname ?? a.id.slice(0, 6)]));
+    const keys = new Set<string>();
+    const buckets = Array.from({ length: minutes }, (_, i) => ({ m: start + i, counts: new Map<string, number>(), err: 0 }));
+    for (const r of this.reqLog) {
+      const k = Math.floor(r.t / 60000) - start;
+      if (k < 0 || k >= minutes) continue;
+      const key = r.account ? names.get(r.account) ?? "已删除账号" : "匿名";
+      keys.add(key);
+      buckets[k].counts.set(key, (buckets[k].counts.get(key) ?? 0) + 1);
+      if (!r.ok) buckets[k].err++;
+    }
+    let cum = 0;
+    const rows = buckets.map((b) => {
+      const d = new Date(b.m * 60000 + 8 * 3600_000);
+      const row: Record<string, number | string> = { t: `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`, 失败: b.err };
+      let total = 0;
+      for (const k of keys) { const n = b.counts.get(k) ?? 0; row[k] = n; total += n; }
+      cum += total;
+      row.累计 = cum;
+      return row;
+    });
+    return { accounts: [...keys], rows };
+  }
+
   stats() {
     const g = this.db.prepare("SELECT COALESCE(SUM(total),0) AS total, COALESCE(SUM(advanced),0) AS advanced, COALESCE(SUM(deleted),0) AS deleted, COUNT(*) AS cids FROM cids").get() as any;
     const tasks = this.allTasks();
@@ -420,6 +470,9 @@ export class Engine {
       requestsPerMin: perMin,
       errorsPerMin: errMin,
       avgMs: recent.length ? Math.round(recent.reduce((a, b) => a + b.ms, 0) / recent.length) : 0,
+      totalRequests: this.totalRequests,
+      lastMinute: this.reqLog.filter((r) => now - r.t < 60_000).length,
+      addedToday: (this.db.prepare("SELECT COUNT(*) AS n FROM danmaku WHERE first_seen >= ?").get(Math.floor(now / 1000) - ((Math.floor(now / 1000) + 8 * 3600) % 86400)) as any).n,
       accounts: this.pool.list().map((a) => ({ id: a.id, uname: a.uname, status: a.status, cooling: a.runtime.cooldownUntil > now, requests: a.runtime.requests })),
     };
   }

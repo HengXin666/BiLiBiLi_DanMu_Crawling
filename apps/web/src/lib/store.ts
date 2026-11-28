@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api, eventsUrl } from "./api.ts";
-import type { TaskView, Stats, LogLine, AccountView } from "./types.ts";
+import type { TaskView, Stats, LogLine, AccountView, Group } from "./types.ts";
 
 type Listener = () => void;
 
@@ -8,6 +8,7 @@ class Store {
   tasks = new Map<string, TaskView>();
   stats: Stats | null = null;
   accounts: AccountView[] = [];
+  groups = new Map<string, Group>();
   logs: LogLine[] = [];
   connected = false;
   progress = new Map<string, { label: string; ratio: number }>();
@@ -25,14 +26,16 @@ class Store {
   }
 
   async refresh() {
-    const [tasks, stats, accounts, logs] = await Promise.all([
-      api<TaskView[]>("/tasks"), api<Stats>("/stats"), api<AccountView[]>("/accounts"), api<LogLine[]>("/logs"),
+    const [tasks, stats, accounts, logs, groups] = await Promise.all([
+      api<TaskView[]>("/tasks"), api<Stats>("/stats"), api<AccountView[]>("/accounts"), api<LogLine[]>("/logs"), api<Group[]>("/groups"),
     ]);
+    this.groups = new Map(groups.map((g) => [g.id, g]));
     this.tasks = new Map(tasks.map((t) => [t.id, t]));
     this.stats = stats; this.accounts = accounts; this.logs = logs;
     this.notify();
   }
   async refreshStats() { this.stats = await api<Stats>("/stats"); this.notify(); }
+  async refreshGroups() { const g = await api<Group[]>("/groups"); this.groups = new Map(g.map((x) => [x.id, x])); this.notify(); }
   async refreshAccounts() { this.accounts = await api<AccountView[]>("/accounts"); this.notify(); }
 
   connect() {
@@ -44,7 +47,9 @@ class Store {
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
       switch (e.type) {
-        case "task": this.tasks.set(e.task.id, e.task); break;
+        case "task":
+          if (e.task.groupId && !this.groups.has(e.task.groupId)) void this.refreshGroups();
+          this.tasks.set(e.task.id, e.task); break;
         case "task-removed": this.tasks.delete(e.id); break;
         case "log":
           this.logs.push({ id: e.ts, ts: e.ts, level: e.level, msg: e.msg, taskId: e.taskId, title: e.taskId ? this.tasks.get(e.taskId)?.title ?? null : null });
@@ -59,7 +64,7 @@ class Store {
       }
       this.notify();
     };
-    setInterval(() => void this.refreshStats().catch(() => {}), 10_000);
+    setInterval(() => void this.refreshStats().catch(() => {}), 5_000);
   }
 }
 

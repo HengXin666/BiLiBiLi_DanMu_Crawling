@@ -13,7 +13,9 @@ import { go } from "../../lib/router.ts";
 import { fmtAgo, fmtCompact, fmtNum, fmtProgress, fmtTime, MODE_LABEL, hexColor, fmtDur } from "../../lib/format.ts";
 import { taskStatus } from "../../lib/status.ts";
 import type { Analytics, DmRow, LogLine } from "../../lib/types.ts";
-import { Cover, LogPanel, Stat, StatusBadge, Empty } from "../../components/bits.tsx";
+import { Cover, LogPanel, Stat, StatusBadge, Empty, Flow, Hint } from "../../components/bits.tsx";
+import { flowSteps } from "../../lib/flow.ts";
+import { ExportDialog } from "./ExportDialog.tsx";
 
 export default function TaskDetail({ id }: { id: string }) {
   const t = useStore((s) => s.tasks.get(id));
@@ -40,6 +42,8 @@ export default function TaskDetail({ id }: { id: string }) {
   const biliUrl = t.bvid ? `https://www.bilibili.com/video/${t.bvid}${t.page && t.page > 1 ? `?p=${t.page}` : ""}` : null;
 
   const post = (path: string, body?: unknown) => api(path, { body: body ?? {} }).catch((e) => toast.error((e as Error).message));
+  // 进入过实时监听且历史完成过: 区间已被打散, 只能从头重爬
+  const locked = t.history.completedOnce && !t.history.cursor && t.monitor.rounds > 0;
 
   return (
     <div className="space-y-5">
@@ -64,9 +68,9 @@ export default function TaskDetail({ id }: { id: string }) {
             <div className="flex flex-wrap gap-2 pt-1">
               {hRunning
                 ? <Button size="sm" variant="outline" onClick={() => post(`/tasks/${id}/history/pause`)}><Pause className="size-4" />暂停历史</Button>
-                : <Button size="sm" onClick={() => post(`/tasks/${id}/history/start`)}><Play className="size-4" />{t.history.completedOnce ? "补充爬取历史" : t.history.cursor ? "继续爬取" : "开始爬取"}</Button>}
-              {t.history.completedOnce && !hRunning && (
-                <ConfirmDialog trigger={<Button size="sm" variant="ghost"><RotateCcw className="size-4" />从头重爬</Button>} title="从头重新爬取历史?"
+                : !locked && <Button size="sm" onClick={() => post(`/tasks/${id}/history/start`)}><Play className="size-4" />{t.history.completedOnce ? "补充爬取历史" : t.history.cursor ? "继续爬取" : "开始爬取历史"}</Button>}
+              {(t.history.completedOnce || locked) && !hRunning && (
+                <ConfirmDialog trigger={<Button size="sm" variant={locked ? "outline" : "ghost"}><RotateCcw className="size-4" />从头重爬</Button>} title="从头重新爬取历史?"
                   description="已有弹幕不会丢失 (按 id 去重), 只是游标重置到现在, 重新走一遍后向爬取." onConfirm={() => post(`/tasks/${id}/history/restart`)} />
               )}
               <div className="flex items-center gap-2 rounded-lg border bg-background/60 px-3">
@@ -77,7 +81,7 @@ export default function TaskDetail({ id }: { id: string }) {
               {t.monitor.enabled && (
                 <Button size="sm" variant="ghost" disabled={t.running === "round"} onClick={() => post(`/tasks/${id}/monitor/now`)}><Zap className="size-4" />立即抓一轮</Button>
               )}
-              <ExportMenu id={id} />
+              <ExportDialog id={id} title={t.title} />
               <ConfirmDialog trigger={<Button size="sm" variant="ghost" className="text-destructive"><Trash2 className="size-4" /></Button>} tone="destructive"
                 title="删除任务?" description="弹幕数据也会删除 (同 cid 还有其他任务时保留)." confirmLabel="删除"
                 onConfirm={async () => { await api(`/tasks/${id}?purge=1`, { method: "DELETE" }); go("tasks"); }} />
@@ -95,6 +99,13 @@ export default function TaskDetail({ id }: { id: string }) {
         )}
       </div>
 
+      <Card className="py-5"><CardContent className="px-5"><Flow steps={flowSteps(t)} /></CardContent></Card>
+      {locked && (
+        <Alert variant="info">
+          <AlertTitle>历史区间已被实时监听打散</AlertTitle>
+          <AlertDescription>历史爬取一次只覆盖一个连贯区间; 开始实时监听后本地最新弹幕来自实时池, 不能再用 "本地最新时间 → 现在" 做补充爬取. 监听停过很久又想补全, 请用 "从头重爬" (已有弹幕按 id 去重, 不会丢).</AlertDescription>
+        </Alert>
+      )}
       {t.history.phase === "error" && (
         <Alert variant="destructive">
           <AlertTitle>历史爬取中断: {t.history.error?.message}</AlertTitle>
@@ -112,7 +123,7 @@ export default function TaskDetail({ id }: { id: string }) {
           {coverage != null ? <Gauge value={Math.min(100, coverage)} format={() => `${coverage.toFixed(0)}%`} size={120} variant="arc" bands={[{ to: 60, color: "var(--warning)" }, { to: 100, color: "var(--success)" }]} /> : <div className="py-5 text-center text-sm text-muted-foreground">—</div>}
         </CardContent></Card>
         <Stat label="神弹幕" value={t.advanced} icon={Sparkles} accent="text-amber-500" />
-        <Stat label="抢救 (已被删除)" value={t.deleted} icon={ShieldAlert} accent="text-destructive" hint={t.evicted ? `另有 ${fmtNum(t.evicted)} 条被挤出池子` : "实时监听检测"} />
+        <Stat label="B站已删除, 本地已保存" value={t.deleted} icon={ShieldAlert} accent="text-destructive" hint={t.evicted ? `另有 ${fmtNum(t.evicted)} 条被挤出池子` : "实时监听检测"} />
         <Stat label="发送用户" value={an?.users ?? null} icon={Users} />
         <Card className="gap-1 py-4"><CardContent className="px-4">
           <div className="flex items-center justify-between text-xs text-muted-foreground"><span>时间跨度</span><CalendarRange className="size-3.5" /></div>
@@ -125,7 +136,7 @@ export default function TaskDetail({ id }: { id: string }) {
         <TabsList variant="line">
           <TabsTrigger value="overview">概览</TabsTrigger>
           <TabsTrigger value="history">爬取过程</TabsTrigger>
-          <TabsTrigger value="monitor">实时监听{t.deleted ? <Badge variant="destructive" className="ml-1.5 h-4 px-1">{fmtCompact(t.deleted)}</Badge> : null}</TabsTrigger>
+          <TabsTrigger value="monitor">实时监听 & 删除{t.deleted ? <Badge variant="destructive" className="ml-1.5 h-4 px-1">{fmtCompact(t.deleted)}</Badge> : null}</TabsTrigger>
           <TabsTrigger value="danmaku">弹幕</TabsTrigger>
           <TabsTrigger value="logs">日志</TabsTrigger>
         </TabsList>
@@ -135,26 +146,6 @@ export default function TaskDetail({ id }: { id: string }) {
         <TabsContent value="danmaku" className="mt-4"><DanmakuBrowser id={id} /></TabsContent>
         <TabsContent value="logs" className="mt-4"><LogPanel lines={allLogs} className="h-[560px]" /></TabsContent>
       </Tabs>
-    </div>
-  );
-}
-
-function ExportMenu({ id }: { id: string }) {
-  const [fmt, setFmt] = useState("xml");
-  return (
-    <div className="flex items-center">
-      <Select value={fmt} onValueChange={setFmt}>
-        <SelectTrigger size="sm" className="w-[92px] rounded-r-none border-r-0"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          <SelectItem value="xml">XML</SelectItem>
-          <SelectItem value="xmlw">XML+权重</SelectItem>
-          <SelectItem value="json">JSON</SelectItem>
-          <SelectItem value="csv">CSV</SelectItem>
-        </SelectContent>
-      </Select>
-      <Button size="sm" variant="outline" className="rounded-l-none" asChild>
-        <a href={exportUrl(id, fmt === "xmlw" ? "xml" : fmt, fmt === "xmlw" ? "&weight=1" : "")}><Download className="size-4" />导出</a>
-      </Button>
     </div>
   );
 }
@@ -183,19 +174,19 @@ function Overview({ an }: { an: Analytics | null }) {
       <ChartCard title="每日弹幕热力" desc="按北京时间发送日" className="lg:col-span-6">
         <HeatCalendar values={daily} end={end} weeks={53} unit="条" label="弹幕" />
       </ChartCard>
-      <ChartCard title="弹幕随时间" desc="按月汇总, 能看出这个视频的几次 '考古' 热潮" className="lg:col-span-4">
-        <AreaTrend data={monthly} x="month" series={[{ key: "n", label: "弹幕数" }]} height={240} valueFormatter={fmtCompact} />
+      <ChartCard title="弹幕随时间 (条/月)" desc="按发送月份汇总, 能看出这个视频的几次考古热潮" className="lg:col-span-4">
+        <AreaTrend data={monthly} x="month" series={[{ key: "n", label: "弹幕数" }]} height={240} valueFormatter={(v) => `${fmtCompact(v)} 条`} />
       </ChartCard>
       <ChartCard title="弹幕来源" className="lg:col-span-2">
         <Donut data={an.sources.map((s) => ({ key: String(s.source), label: s.label, value: s.n }))} centerLabel="来源" />
       </ChartCard>
-      <ChartCard title="高能进度条" desc={`视频内弹幕密度, 每格 ${fmtProgress(an.density.binMs)}`} className="lg:col-span-4">
+      <ChartCard title="高能进度条 (条)" desc={`视频内各时间点的弹幕数, 每格 ${fmtProgress(an.density.binMs)}`} className="lg:col-span-4">
         <BarCompare data={an.density.bins.map((b) => ({ t: fmtProgress(b.b * an.density.binMs), n: b.n }))} x="t" series={[{ key: "n", label: "弹幕" }]} height={220} />
       </ChartCard>
       <ChartCard title="弹幕类型" className="lg:col-span-2">
         <Donut data={an.modes.map((m) => ({ key: String(m.mode), label: MODE_LABEL[m.mode] ?? `类型${m.mode}`, value: m.n }))} centerLabel="类型" />
       </ChartCard>
-      <ChartCard title="活跃时段" desc="一天中各小时发送量" className="lg:col-span-2">
+      <ChartCard title="活跃时段 (条)" desc="一天中各小时的发送量 (北京时间)" className="lg:col-span-2">
         <BarCompare data={Array.from({ length: 24 }, (_, h) => ({ h: `${h}时`, n: an.hours.find((x) => x.h === h)?.n ?? 0 }))} x="h" series={[{ key: "n", label: "弹幕" }]} height={220} />
       </ChartCard>
       <ChartCard title="刷屏最多" className="lg:col-span-2">
@@ -224,30 +215,80 @@ function RankList({ items, mono }: { items: { label: string; n: number }[]; mono
 
 function HistoryTab({ an, t }: { an: Analytics | null; t: any }) {
   const steps = an?.steps ?? [];
+  const now = Math.floor(Date.now() / 1000);
+  const R = t.history.range[1] || now;
+  const L = t.history.range[0] || (t.minCtime ? t.minCtime - 86400 : R - 365 * 86400);
+  const cursorTs = t.history.cursor ? Date.parse(`${t.history.cursor}T00:00:00+08:00`) / 1000 : t.history.completedOnce ? L : R;
+  const pos = Math.min(100, Math.max(0, ((R - cursorTs) / Math.max(1, R - L)) * 100));
+  const rows = steps.map((s, i) => {
+    const prev = steps[i - 1];
+    const jump = prev ? Math.round((Date.parse(prev.date) - Date.parse(s.date)) / 86400000) : 0;
+    return { date: s.date, fetched: s.fetched, added: s.added, jump };
+  });
+  const totalSpanDays = steps.length > 1 ? Math.round((Date.parse(steps[0].date) - Date.parse(steps.at(-1)!.date)) / 86400000) : 0;
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      <ChartCard title="后向爬取轨迹" desc="每一步请求的日期, 快照条数与新增条数. 日期跳得越远, 省下的请求越多." className="lg:col-span-2">
-        {steps.length ? (
-          <ComboChart data={steps.map((s) => ({ date: s.date, fetched: s.fetched, added: s.added }))} x="date"
-            bars={[{ key: "added", label: "新增" }]} lines={[{ key: "fetched", label: "快照条数" }]} height={280} />
-        ) : <div className="py-16 text-center text-sm text-muted-foreground">还没有爬取记录</div>}
-      </ChartCard>
+    <div className="space-y-4">
       <Card>
-        <CardHeader><CardTitle>状态</CardTitle></CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          <Row k="阶段" v={({ idle: "未开始", bas: "BAS 专包", history: "历史后向爬取", done: "完成", paused: "已暂停", error: "出错" } as any)[t.history.phase]} />
-          <Row k="下一跳" v={t.history.cursor ?? "—"} />
-          <Row k="本轮请求日期数" v={fmtNum(t.history.requests)} />
-          <Row k="左边界" v={t.history.range[0] ? fmtTime(t.history.range[0], false) : "自动 (直到弹幕池为空)"} />
-          <Row k="右边界" v={t.history.range[1] ? fmtTime(t.history.range[1], false) : "现在"} />
-          <Row k="上次运行" v={fmtAgo(t.history.lastRunAt)} />
-          <Row k="完成过全量" v={t.history.completedOnce ? "是 (再次运行 = 补充爬取)" : "否"} />
-          {steps.length > 1 && <Row k="平均每步跳" v={`${(((Date.parse(steps[0].date) - Date.parse(steps.at(-1)!.date)) / 86400000) / Math.max(1, steps.length - 1)).toFixed(1)} 天`} />}
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">历史后向爬取 <Hint>请求某天的历史弹幕, 得到的是 "那天结束时的弹幕池快照". 取快照里最早一条非保护弹幕的日期作为下一跳; 仍是同一天就退一天. 一直跳到快照为空或越过左边界.</Hint></CardTitle>
+          <CardDescription>从右边界 (现在) 往左跳, 游标走到左边界即完成</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <div>
+            <div className="relative h-10 rounded-xl bg-muted/60">
+              <div className="absolute inset-y-0 right-0 rounded-xl bg-gradient-to-l from-[var(--brand)]/70 to-[#fb7299]/60 transition-all duration-700" style={{ width: `${pos}%` }} />
+              {steps.map((s, i) => {
+                const ts = Date.parse(`${s.date}T00:00:00+08:00`) / 1000;
+                const x = ((R - ts) / Math.max(1, R - L)) * 100;
+                return x >= 0 && x <= 100 ? <div key={i} className="absolute top-1 h-8 w-px bg-background/80" style={{ right: `${x}%` }} title={`${s.date} 快照 ${s.fetched} 条, 新增 ${s.added}`} /> : null;
+              })}
+              {t.history.cursor && <div className="absolute -top-1 h-12 w-1 rounded-full bg-foreground" style={{ right: `${pos}%` }} />}
+            </div>
+            <div className="mt-1.5 flex justify-between text-[11px] text-muted-foreground tabular">
+              <span>左边界 {fmtTime(L, false)}</span>
+              <span>{t.history.cursor ? `游标 ${t.history.cursor}` : t.history.completedOnce ? "已完成" : "未开始"}</span>
+              <span>右边界 {t.history.range[1] ? fmtTime(R, false) : "现在"}</span>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Mini k="请求过的日期" v={fmtNum(t.history.requests)} />
+            <Mini k="覆盖跨度" v={totalSpanDays ? `${fmtNum(totalSpanDays)} 天` : "—"} />
+            <Mini k="平均每步跳" v={steps.length > 1 ? `${(totalSpanDays / (steps.length - 1)).toFixed(1)} 天` : "—"} />
+            <Mini k="按天爬需要" v={totalSpanDays ? `${fmtNum(totalSpanDays)} 次` : "—"} hint={totalSpanDays && steps.length ? `省下 ${Math.max(0, Math.round((1 - steps.length / totalSpanDays) * 100))}%` : undefined} />
+          </div>
         </CardContent>
       </Card>
+      {steps.length ? (
+        <div className="grid gap-4 lg:grid-cols-5">
+          <ChartCard title="每一步" desc="柱: 本步新增弹幕 (左轴, 条); 线: 本步跳过的天数 (右轴, 天). 跳得越远越省请求" className="lg:col-span-3">
+            <ComboChart data={rows} x="date" bars={[{ key: "added", label: "新增 (条)" }]} lines={[{ key: "jump", label: "跳过 (天)", color: "#fb7299" }]} height={280}
+              barFormatter={(v) => `${v} 条`} lineFormatter={(v) => `${v} 天`} />
+          </ChartCard>
+          <Card className="lg:col-span-2">
+            <CardHeader><CardTitle>爬取记录</CardTitle><CardDescription>最近 {rows.length} 步, 最新在上</CardDescription></CardHeader>
+            <CardContent>
+              <div className="max-h-[300px] overflow-auto rounded-xl border text-sm">
+                <table className="w-full">
+                  <thead className="sticky top-0 bg-muted text-[11px] text-muted-foreground"><tr><th className="p-2 text-left">请求日期</th><th className="p-2 text-right">快照</th><th className="p-2 text-right">新增</th><th className="p-2 text-right">跳过</th></tr></thead>
+                  <tbody className="tabular">
+                    {[...rows].reverse().map((r, i) => (
+                      <tr key={i} className="border-t"><td className="p-2">{r.date}</td><td className="p-2 text-right">{fmtNum(r.fetched)}</td><td className="p-2 text-right">{r.added ? `+${fmtNum(r.added)}` : "0"}</td><td className="p-2 text-right text-muted-foreground">{r.jump ? `${r.jump} 天` : "—"}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      ) : (
+        <Empty icon={CalendarRange} title="还没有爬取记录" desc={t.history.completedOnce ? "这个任务的历史是从旧版导入的, 旧版没有保存每一步的记录. 点 '从头重爬' 可以重新生成." : "开始历史爬取后, 这里会实时画出每一步请求的日期、新增数量和跳过的天数."} />
+      )}
     </div>
   );
 }
+const Mini = ({ k, v, hint }: { k: string; v: React.ReactNode; hint?: string }) => (
+  <div className="rounded-xl border p-3"><div className="text-[11px] text-muted-foreground">{k}</div><div className="mt-0.5 text-lg font-semibold tabular">{v}</div>{hint && <div className="text-[11px] text-success">{hint}</div>}</div>
+);
 
 function MonitorTab({ an, t }: { an: Analytics | null; t: any }) {
   const rounds = an?.rounds ?? [];
@@ -264,13 +305,46 @@ function MonitorTab({ an, t }: { an: Analytics | null; t: any }) {
       </div>
       {t.monitor.error && <Alert variant="warning"><AlertTitle>上一轮出错: {t.monitor.error.message}</AlertTitle><AlertDescription>会自动退避重试.</AlertDescription></Alert>}
       <div className="grid gap-4 lg:grid-cols-2">
-        <ChartCard title="每轮新增 / 被删除" desc="实时池每次只返回一部分, 所以按每轮的返回率做序贯检验: 连续缺席到 '仍存在' 的概率低于十万分之一且连续缺席至少 4 轮才判定消失; 比分段内现存最早的弹幕还新的算被删除">
-          {data.length ? <BarCompare data={data} x="at" series={[{ key: "added", label: "新增" }, { key: "deleted", label: "被删除", color: "var(--destructive)" }]} height={240} /> : <Pending />}
+        <ChartCard title="每轮新入库 / B站删除 (条)" desc="新入库 = 本地以前没有的弹幕; B站删除 = 之前在池里、连续多轮都不见了 (判定方法见下方)">
+          {data.length ? <BarCompare data={data} x="at" series={[{ key: "added", label: "新入库" }, { key: "deleted", label: "B站删除", color: "var(--destructive)" }]} height={240} /> : <Pending />}
         </ChartCard>
-        <ChartCard title="本地 vs B 站显示总数" desc="本地数超过 B 站显示, 多出来的就是被删掉/挤掉但我们留下的">
+        <ChartCard title="本地 vs B 站显示总数 (条)" desc="B 站显示的是当前池容量内的数量; 本地累计超过它的部分, 就是被挤出 / 被删掉但我们留下的">
           {data.length ? <AreaTrend data={data} x="at" series={[{ key: "local", label: "本地" }, { key: "bili", label: "B站显示", color: "#fb7299" }]} height={240} valueFormatter={fmtCompact} /> : <Pending />}
         </ChartCard>
       </div>
+      <DeletionAnalysis an={an} />
+    </div>
+  );
+}
+
+function DeletionAnalysis({ an }: { an: Analytics | null }) {
+  const c = an?.causes ?? [];
+  const sys = c.filter((x) => x.kind === 1 && x.cause === 1).reduce((a, b) => a + b.n, 0);
+  const user = c.filter((x) => x.kind === 1 && x.cause !== 1).reduce((a, b) => a + b.n, 0);
+  const evicted = c.filter((x) => x.kind === 2).reduce((a, b) => a + b.n, 0);
+  return (
+    <div className="grid gap-4 lg:grid-cols-3">
+      <Card className="lg:col-span-1">
+        <CardHeader><CardTitle>消失的弹幕, 本地全部保留</CardTitle><CardDescription>B 站不提供删除原因, 以下为推测</CardDescription></CardHeader>
+        <CardContent>
+          {sys + user + evicted ? (
+            <Donut data={[{ key: "sys", label: "疑似系统和谐", value: sys, color: "var(--destructive)" }, { key: "user", label: "零星删除 (疑似用户/UP)", value: user, color: "var(--warning)" }, { key: "ev", label: "池满挤出", value: evicted, color: "var(--muted-foreground)" }]} centerLabel="消失" />
+          ) : <div className="py-10 text-center text-sm text-muted-foreground">还没有检测到消失的弹幕</div>}
+        </CardContent>
+      </Card>
+      <Card className="lg:col-span-2">
+        <CardHeader><CardTitle>疑似屏蔽词</CardTitle><CardDescription>在 "B站已删除" 里出现频率远高于全部弹幕的 2 字片段, 数值为倍数</CardDescription></CardHeader>
+        <CardContent className="space-y-3 text-sm text-muted-foreground">
+          {an?.keywords?.length ? (
+            <div className="flex flex-wrap gap-2">{an.keywords.map((k) => <Badge key={k.word} variant="outline" className="text-sm">{k.word}<span className="ml-1 text-[11px] text-muted-foreground">×{k.lift.toFixed(0)} · {k.n}条</span></Badge>)}</div>
+          ) : <div>被删除的弹幕少于 3 条, 还看不出规律.</div>}
+          <div className="rounded-xl bg-muted/40 p-3 text-xs leading-5">
+            <b className="text-foreground">怎么判定 "被删除"</b>: 实时池每次只返回池里的一部分, 所以一轮没看到不算. 我们按每轮的返回率累计 "它其实还在却一直没被返回" 的概率, 低于十万分之一且连续缺席至少 4 轮才判定消失.
+            比分段里现存最早的弹幕还新却消失了的, 不可能是池满被挤出, 记为 <b className="text-foreground">B站删除</b>; 其余记为 <b className="text-foreground">挤出</b>.
+            同一轮一下子删了 3 条以上, 或者和最近被删的弹幕共用同一个词, 标为 <b className="text-foreground">疑似系统和谐</b>; 零星一条标为 <b className="text-foreground">疑似用户/UP 主动删除</b>.
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }
@@ -286,6 +360,8 @@ function DanmakuBrowser({ id }: { id: string }) {
   useEffect(() => {
     const p = new URLSearchParams({ page: String(page), size: "50", sort, ...(q ? { q } : {}) });
     if (filter === "deleted") p.set("missing", "deleted");
+    if (filter === "system") p.set("missing", "system");
+    if (filter === "user") p.set("missing", "user");
     if (filter === "missing") p.set("missing", "1");
     if (filter === "advanced") p.set("advanced", "1");
     if (filter === "realtime") p.set("source", "3");
@@ -302,7 +378,9 @@ function DanmakuBrowser({ id }: { id: string }) {
             <SelectTrigger size="sm" className="w-40"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">全部</SelectItem>
-              <SelectItem value="deleted">已被 B 站删除</SelectItem>
+              <SelectItem value="deleted">B站已删除 (全部)</SelectItem>
+              <SelectItem value="system">疑似系统和谐</SelectItem>
+              <SelectItem value="user">疑似用户/UP 删除</SelectItem>
               <SelectItem value="missing">已从弹幕池消失</SelectItem>
               <SelectItem value="advanced">神弹幕</SelectItem>
               <SelectItem value="realtime">实时监听抓到</SelectItem>
@@ -327,7 +405,7 @@ function DanmakuBrowser({ id }: { id: string }) {
               <span className="size-2.5 shrink-0 rounded-full border" style={{ background: hexColor(d.color) }} />
               <span className="min-w-0 flex-1 break-all">{d.content}</span>
               {d.mode >= 4 && <Badge variant="outline" className="shrink-0">{MODE_LABEL[d.mode]}</Badge>}
-              {d.missingKind === 1 && <Tooltip><TooltipTrigger asChild><Badge variant="destructive" className="shrink-0">已删除</Badge></TooltipTrigger><TooltipContent>{fmtTime(d.missingSince)} 发现消失</TooltipContent></Tooltip>}
+              {d.missingKind === 1 && <Tooltip><TooltipTrigger asChild><Badge variant="destructive" className="shrink-0">{d.missingCause === 1 ? "疑似和谐" : d.missingCause === 2 ? "疑似自删" : "B站已删"}</Badge></TooltipTrigger><TooltipContent>{fmtTime(d.missingSince)} 发现 B 站已删除 (本地保留)</TooltipContent></Tooltip>}
               {d.missingKind === 2 && <Badge variant="secondary" className="shrink-0">已挤出</Badge>}
               <span className="w-32 shrink-0 text-right text-xs text-muted-foreground tabular">{fmtTime(d.ctime)}</span>
             </div>

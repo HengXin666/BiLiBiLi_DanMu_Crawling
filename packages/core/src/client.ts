@@ -1,5 +1,5 @@
 import { BiliError, classifyCode, toBiliError } from "./errors.ts";
-import { CookiePool, type Lease } from "./pool.ts";
+import { CookiePool, type Lease, type AuthMode } from "./pool.ts";
 import { decodeSegReply, decodeWebView, type WebViewReply } from "./proto.ts";
 import type { Danmaku } from "./types.ts";
 import { sleep } from "./time.ts";
@@ -16,9 +16,11 @@ export interface ClientOptions {
   browser?: boolean;
   timeoutMs?: number;
   onRequest?: (info: { url: string; ok: boolean; ms: number; account: string | null; error?: string }) => void;
+  /** 解析类请求默认的账号 (例如解析私密收藏夹时指定自己的账号) */
+  account?: string;
 }
 
-interface ReqOpts { needLogin?: boolean; signal?: AbortSignal; retries?: number }
+interface ReqOpts { needLogin?: boolean; auth?: AuthMode; account?: string; signal?: AbortSignal; retries?: number }
 
 export class BiliClient {
   readonly pool: CookiePool;
@@ -46,7 +48,7 @@ export class BiliClient {
     const retries = o.retries ?? 4;
     let last: BiliError | null = null;
     for (let i = 0; i <= retries; i++) {
-      const lease = await this.pool.acquire(!!o.needLogin, o.signal);
+      const lease = await this.pool.acquire(o.auth ?? (o.needLogin ? "login" : "prefer"), o.signal, o.account ?? this.opts.account);
       const t0 = Date.now();
       const ctl = new AbortController();
       const onAbort = () => ctl.abort();
@@ -80,7 +82,7 @@ export class BiliClient {
         if (err.kind === "aborted") throw err;
         last = err;
         // 登录失效: 换下一个账号再试 (pool 已把当前账号标成 invalid)
-        if (err.kind === "auth" && o.needLogin && this.pool.validCount > 0) continue;
+        if (err.kind === "auth" && (o.needLogin || o.auth === "login") && !o.account && this.pool.validCount > 0) continue;
         if (!err.retryable) throw err;
         if (err.kind === "network") await sleep(1000 * (i + 1), o.signal);
       } finally {

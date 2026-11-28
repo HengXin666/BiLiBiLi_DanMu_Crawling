@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { LayoutDashboard, ListVideo, Radar, Wrench, UserRound, Settings2, Plus, KeyRound, Wifi, WifiOff } from "lucide-react";
+import { LayoutDashboard, ListVideo, Radar, Wrench, UserRound, Settings2, Plus, KeyRound, Wifi, WifiOff, Info } from "lucide-react";
+import { StatusStrip } from "./components/StatusStrip.tsx";
+import AboutLocal from "./pages/local/About.tsx";
 import { Shell, type NavItem } from "./components/Shell.tsx";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spin, toast, Badge } from "./ui.ts";
 import { store, useStore } from "./lib/store.ts";
@@ -48,8 +50,9 @@ export default function LocalApp() {
     { key: "tools", label: "弹幕工具", icon: Wrench, group: "工作台" },
     { key: "accounts", label: "账号", icon: UserRound, group: "配置", badge: accounts.length || undefined },
     { key: "settings", label: "设置", icon: Settings2, group: "配置" },
+    { key: "about", label: "关于", icon: Info, group: "配置" },
   ];
-  const titles: Record<string, string> = { dashboard: "总览", tasks: "爬取任务", monitor: "实时监听", tools: "弹幕工具", accounts: "账号与登录", settings: "设置" };
+  const titles: Record<string, string> = { dashboard: "总览", tasks: "爬取任务", monitor: "实时监听", tools: "弹幕工具", accounts: "账号与登录", settings: "设置", about: "关于" };
 
   if (ready === "loading") return <div className="grid h-full place-items-center"><Spin label="连接后端…" /></div>;
   if (ready === "down") return <Down onRetry={boot} />;
@@ -61,6 +64,7 @@ export default function LocalApp() {
       active={page}
       onNavigate={(k) => go(k)}
       modeLabel="本地版"
+      status={<StatusStrip />}
       title={route[0] === "tasks" && route[1] ? <a href="#/tasks" className="text-muted-foreground hover:text-foreground">爬取任务 /</a> : titles[page]}
       footer={
         <div className="flex items-center gap-2 px-2 text-[11px] text-muted-foreground group-data-[collapsible=icon]:justify-center">
@@ -83,6 +87,7 @@ export default function LocalApp() {
       {page === "tools" && <Tools />}
       {page === "accounts" && <Accounts />}
       {page === "settings" && <Settings />}
+      {page === "about" && <AboutLocal />}
       <NewTaskSheet open={newOpen} onOpenChange={setNewOpen} />
     </Shell>
   );

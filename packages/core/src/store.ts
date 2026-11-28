@@ -21,4 +21,6 @@ export interface DanmakuStore {
    * 上一轮 (prevRoundAt) 在这个分段里还在、本轮不见了的标记为消失.
    */
   realtimeReconcile(cid: number, fromMs: number, toMs: number, present: Danmaku[], roundAt: number, prevRoundAt: number | null): Promise<MissingResult> | MissingResult;
+  /** 这一轮如果按 present 对账, 会有多少条被判定消失 (有的话先复查再对账) */
+  realtimeWouldConfirm?(cid: number, fromMs: number, toMs: number, present: Danmaku[], roundAt: number): Promise<number> | number;
 }

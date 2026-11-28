@@ -1,5 +1,8 @@
 import { useMemo, useState } from "react";
-import { Play, Pause, Radar, RadarIcon, Trash2, ListVideo, Plus, ShieldAlert } from "lucide-react";
+import { Play, Pause, Radar, RadarIcon, Trash2, ListVideo, Plus, ShieldAlert, Network, Table2, Search } from "lucide-react";
+import { TaskTree } from "../../components/TaskTree.tsx";
+import { stageOf } from "../../lib/tree.ts";
+import { Input } from "../../ui.ts";
 import {
   DataTable, type ColumnDef, Button, Progress, ToggleGroup, ToggleGroupItem, Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
   ConfirmDialog, toast, Tooltip, TooltipTrigger, TooltipContent, cn,
@@ -14,10 +17,11 @@ import { Cover, Empty, StatusBadge } from "../../components/bits.tsx";
 
 const FILTERS: [string, string, (t: TaskView) => boolean][] = [
   ["all", "全部", () => true],
-  ["running", "进行中", (t) => !!t.running || t.queued],
-  ["monitor", "监听中", (t) => t.monitor.enabled],
-  ["done", "历史完成", (t) => t.history.completedOnce],
-  ["issue", "需处理", (t) => t.history.phase === "error" || !!t.monitor.error || t.history.phase === "paused"],
+  ["history", "历史爬取阶段", (t) => stageOf(t) === "history"],
+  ["monitor", "实时监听阶段", (t) => stageOf(t) === "monitor"],
+  ["done", "历史已完成", (t) => stageOf(t) === "done"],
+  ["idle", "未开始", (t) => stageOf(t) === "idle"],
+  ["issue", "需处理", (t) => stageOf(t) === "issue"],
 ];
 
 async function batch(ids: string[], action: string, purge = false) {
@@ -26,6 +30,10 @@ async function batch(ids: string[], action: string, purge = false) {
 
 export default function Tasks() {
   const tasks = useStore((s) => [...s.tasks.values()]);
+  const groupsMap = useStore((s) => s.groups);
+  const progress = useStore((s) => s.progress);
+  const [view, setView] = useState<"tree" | "table">("tree");
+  const [kw, setKw] = useState("");
   const [filter, setFilter] = useState("all");
   const [group, setGroup] = useState("all");
   const groups = useMemo(() => {
@@ -38,8 +46,9 @@ export default function Tasks() {
   }, [tasks]);
   const rows = useMemo(() => {
     const f = FILTERS.find((x) => x[0] === filter)![2];
-    return tasks.filter((t) => f(t) && (group === "all" || t.groupId === group));
-  }, [tasks, filter, group]);
+    const k = kw.trim().toLowerCase();
+    return tasks.filter((t) => f(t) && (group === "all" || t.groupId === group) && (!k || `${t.title} ${t.videoTitle ?? ""} ${t.bvid ?? ""} ${t.cid}`.toLowerCase().includes(k)));
+  }, [tasks, filter, group, kw]);
 
   const columns: ColumnDef<TaskView>[] = useMemo(() => [
     {
@@ -114,6 +123,10 @@ export default function Tasks() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
+        <ToggleGroup type="single" value={view} onValueChange={(v) => v && setView(v as "tree" | "table")} variant="outline" size="sm">
+          <ToggleGroupItem value="tree" aria-label="树状"><Network className="size-3.5" />树状</ToggleGroupItem>
+          <ToggleGroupItem value="table" aria-label="表格"><Table2 className="size-3.5" />表格</ToggleGroupItem>
+        </ToggleGroup>
         <ToggleGroup type="single" value={filter} onValueChange={(v) => v && setFilter(v)} variant="outline" size="sm">
           {FILTERS.map(([k, l, f]) => <ToggleGroupItem key={k} value={k}>{l}<span className="ml-1 text-muted-foreground tabular">{tasks.filter(f).length}</span></ToggleGroupItem>)}
         </ToggleGroup>
@@ -126,14 +139,21 @@ export default function Tasks() {
             </SelectContent>
           </Select>
         )}
+        {view === "tree" && <Input size="sm" value={kw} onChange={(e) => setKw(e.target.value)} placeholder="搜索标题 / BV / cid" className="w-56" leading={<Search className="size-3.5" />} />}
       </div>
+      <p className="text-xs text-muted-foreground">
+        流程: <b>历史爬取</b> (一次爬一个连贯区间) → <b>实时监听</b> (持续抓实时池). 进入实时监听前会自动把历史补齐到现在; 进入监听后, 历史就不能再按区间补充了 (只能从头重爬).
+      </p>
+      {view === "tree" ? (
+        <div className="rounded-2xl border p-2"><TaskTree tasks={rows} groups={groupsMap} progress={progress} defaultOpen={rows.length > 60 ? "groups" : "all"} /></div>
+      ) : (
       <DataTable
         data={rows} columns={columns} getRowId={(t) => t.id} searchable searchPlaceholder="搜索标题 / BV / cid" pageSize={20} selectable density="compact"
         onRowClick={(t) => go(`tasks/${t.id}`)}
         empty={<div className="py-8 text-center text-sm text-muted-foreground">没有符合条件的任务</div>}
         bulkActions={(sel, clear) => {
           const ids = sel.map((t) => t.id);
-          const run = (a: string) => async () => { await batch(ids, a); toast.success(`已对 ${ids.length} 个任务执行`); clear(); };
+          const run = (a: string) => async () => { const r: any = await api("/tasks/batch", { body: { ids, action: a } }); r.note ? toast.warning(r.note) : toast.success(`已对 ${ids.length} 个任务执行`); clear(); };
           return (
             <div className="flex flex-wrap gap-1.5">
               <Button size="sm" variant="outline" onClick={run("start")}><Play className="size-3.5" />开始</Button>
@@ -149,6 +169,7 @@ export default function Tasks() {
           );
         }}
       />
+      )}
     </div>
   );
 }

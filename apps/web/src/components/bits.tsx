@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
-import { Badge, Card, CardContent, NumberRoll, ScrollArea, cn } from "../ui.ts";
+import { Badge, Card, CardContent, ScrollArea, Tooltip, TooltipContent, TooltipTrigger, cn } from "../ui.ts";
 import type { Tone } from "../lib/status.ts";
 
 export function StatusBadge({ label, tone, live }: { label: string; tone: Tone; live?: boolean }) {
@@ -17,7 +17,7 @@ export function Stat(props: { label: string; value: number | null | undefined; i
           {Icon && <span className={cn("grid size-7 place-items-center rounded-lg bg-muted", props.accent)}><Icon className="size-3.5" /></span>}
         </div>
         <div className="mt-1 text-2xl font-semibold tabular tracking-tight">
-          {props.value == null ? "—" : <NumberRoll value={props.value} format={props.format} />}
+          {props.value == null ? "—" : new Intl.NumberFormat("zh-CN", props.format).format(props.value)}
         </div>
         {props.hint && <div className="mt-0.5 text-xs text-muted-foreground">{props.hint}</div>}
       </CardContent>
@@ -31,7 +31,7 @@ export function QrImage({ text, size = 200, className }: { text: string; size?: 
   return src ? <img src={src} width={size} height={size} alt="二维码" className={cn("rounded-xl bg-white p-2", className)} /> : <div style={{ width: size, height: size }} className="animate-pulse rounded-xl bg-muted" />;
 }
 
-export function LogPanel({ lines, className, showTitle }: { lines: { id?: number; ts: number; level: string; msg: string; title?: string | null }[]; className?: string; showTitle?: boolean }) {
+export function LogPanel({ lines, className, showTitle }: { lines: { id?: number; ts: number; level: string; msg: string; title?: string | null; taskId?: string | null }[]; className?: string; showTitle?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   useEffect(() => {
@@ -43,17 +43,19 @@ export function LogPanel({ lines, className, showTitle }: { lines: { id?: number
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
   return (
-    <div ref={ref} className={cn("rounded-xl border bg-muted/30", className)} onScrollCapture={onScroll}>
+    <div ref={ref} className={cn("min-h-0 overflow-hidden rounded-xl border bg-muted/30", className)} onScrollCapture={onScroll}>
       <ScrollArea className="h-full">
-        <div className="log-line space-y-0.5 p-3 text-[12px] leading-5">
-          {lines.length === 0 && <div className="text-muted-foreground">暂无日志</div>}
+        <div className="space-y-1 p-2 text-[12px] leading-5">
+          {lines.length === 0 && <div className="p-2 text-muted-foreground">暂无日志</div>}
           {lines.map((l, i) => (
-            <div key={(l.id ?? 0) + "-" + i} className="flex gap-2">
-              <span className="shrink-0 text-muted-foreground tabular">{new Date(l.ts).toLocaleTimeString("zh-CN", { hour12: false })}</span>
-              <span className={cn("min-w-0 break-all", l.level === "error" && "text-destructive", l.level === "warn" && "text-warning")}>
-                {showTitle && l.title && <span className="mr-1.5 text-muted-foreground">[{l.title}]</span>}
-                {l.msg}
-              </span>
+            <div key={(l.id ?? 0) + "-" + i} className={cn("rounded-md px-2 py-1", l.level === "error" && "bg-destructive/5", l.level === "warn" && "bg-warning/5")}>
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="log-line tabular">{new Date(l.ts).toLocaleTimeString("zh-CN", { hour12: false })}</span>
+                {showTitle && l.title && (
+                  l.taskId ? <a href={`#/tasks/${l.taskId}`} className="min-w-0 truncate hover:text-foreground">{l.title}</a> : <span className="min-w-0 truncate">{l.title}</span>
+                )}
+              </div>
+              <div className={cn("break-words", l.level === "error" && "text-destructive", l.level === "warn" && "text-warning")}>{l.msg}</div>
             </div>
           ))}
         </div>
@@ -97,7 +99,7 @@ export function Empty({ icon: Icon, title, desc, action }: { icon: React.Compone
 }
 
 export function Cover({ src, className }: { src?: string | null; className?: string }) {
-  if (!src) return <div className={cn("bili-gradient opacity-60", className)} />;
+  if (!src || src.includes("transparent.png")) return <div className={cn("bili-gradient opacity-60", className)} />;
   const s = src.replace(/^http:/, "https:");
   return <img src={`${s}@320w_200h_1c.webp`} referrerPolicy="no-referrer" loading="lazy" alt="" className={cn("object-cover", className)} onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />;
 }
@@ -107,5 +109,49 @@ export function Github({ className }: { className?: string }) {
     <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
       <path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z" />
     </svg>
+  );
+}
+
+export type StepState = "done" | "active" | "pending" | "skipped" | "error";
+export interface FlowStep { key: string; title: string; desc: string; state: StepState; detail?: ReactNode }
+
+/** 横向流程图: 当前步骤高亮并带流光, 用于任务详情和新建任务的引导 */
+export function Flow({ steps, className }: { steps: FlowStep[]; className?: string }) {
+  return (
+    <ol className={cn("grid gap-2", className)} style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
+      {steps.map((s, i) => (
+        <li key={s.key} className="relative">
+          {i < steps.length - 1 && (
+            <div className={cn("absolute left-[calc(50%+18px)] right-[calc(-50%+18px)] top-[15px] h-0.5 rounded-full", s.state === "done" ? "bg-[var(--brand)]" : "bg-border")} />
+          )}
+          <div className="flex flex-col items-center gap-1.5 text-center">
+            <div className={cn(
+              "relative z-10 grid size-8 place-items-center rounded-full border-2 text-xs font-semibold transition-colors",
+              s.state === "done" && "border-[var(--brand)] bg-[var(--brand)] text-white",
+              s.state === "active" && "border-[var(--brand)] bg-background text-[var(--brand)] shadow-[0_0_0_4px_color-mix(in_oklab,var(--brand)_20%,transparent)]",
+              s.state === "pending" && "border-border bg-background text-muted-foreground",
+              s.state === "skipped" && "border-dashed border-border bg-background text-muted-foreground/60",
+              s.state === "error" && "border-destructive bg-destructive text-white",
+            )}>
+              {s.state === "done" ? "✓" : s.state === "error" ? "!" : s.state === "skipped" ? "–" : i + 1}
+              {s.state === "active" && <span className="absolute inset-0 animate-ping rounded-full border-2 border-[var(--brand)] opacity-30" />}
+            </div>
+            <div className={cn("text-xs font-medium", s.state === "pending" || s.state === "skipped" ? "text-muted-foreground" : "")}>{s.title}</div>
+            <div className="hidden text-[11px] leading-4 text-muted-foreground md:block">{s.desc}</div>
+            {s.detail && <div className="text-[11px] font-medium text-[var(--brand)] tabular">{s.detail}</div>}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** 说明性的小问号 */
+export function Hint({ children }: { children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild><span className="inline-grid size-4 cursor-help place-items-center rounded-full border text-[10px] text-muted-foreground">?</span></TooltipTrigger>
+      <TooltipContent className="max-w-xs leading-5">{children}</TooltipContent>
+    </Tooltip>
   );
 }

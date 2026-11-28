@@ -12,9 +12,7 @@ export interface NavItem { key: string; label: string; icon: React.ComponentType
 export function Logo({ small }: { small?: boolean }) {
   return (
     <div className="flex items-center gap-2.5 min-w-0">
-      <div className={cn("bili-gradient grid shrink-0 place-items-center rounded-xl text-white shadow-sm", small ? "size-7" : "size-9")}>
-        <svg viewBox="0 0 24 24" className={small ? "size-4" : "size-5"} fill="currentColor"><rect x="3" y="6" width="11" height="2.6" rx="1.3" /><rect x="7" y="10.7" width="14" height="2.6" rx="1.3" opacity=".85" /><rect x="3" y="15.4" width="8" height="2.6" rx="1.3" opacity=".7" /></svg>
-      </div>
+      <img src="./icon-64.png" alt="" className={cn("shrink-0 rounded-xl bg-gradient-to-br from-[var(--bili)]/15 to-[var(--brand)]/15 object-contain", small ? "size-7" : "size-9")} />
       {!small && (
         <div className="min-w-0 leading-tight group-data-[collapsible=icon]:hidden">
           <div className="truncate text-sm font-semibold">弹幕守护</div>
@@ -41,11 +39,11 @@ export function ThemeToggle() {
 
 export function Shell(props: {
   nav: NavItem[]; active: string; onNavigate: (key: string) => void; title: ReactNode; actions?: ReactNode;
-  footer?: ReactNode; children: ReactNode; modeLabel: string;
+  footer?: ReactNode; children: ReactNode; modeLabel: string; status?: ReactNode;
 }) {
   const groups = [...new Set(props.nav.map((n) => n.group ?? ""))];
   return (
-    <SidebarProvider>
+    <SidebarProvider style={{ "--sidebar-width": "12.5rem", "--sidebar-width-icon": "3.25rem" } as React.CSSProperties}>
       <Sidebar collapsible="icon" variant="inset">
         <SidebarHeader className="py-3"><Logo /></SidebarHeader>
         <SidebarContent>
@@ -91,7 +89,8 @@ export function Shell(props: {
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
           <SidebarTrigger className="-ml-1" />
           <Separator orientation="vertical" className="mr-1 h-4" />
-          <div className="min-w-0 flex-1 truncate text-sm font-medium">{props.title}</div>
+          <div className="min-w-0 shrink-0 truncate text-sm font-medium">{props.title}</div>
+          <div className="min-w-0 flex-1 overflow-hidden">{props.status}</div>
           <div className="flex items-center gap-2">{props.actions}</div>
         </header>
         <main className="mx-auto w-full max-w-[1400px] flex-1 p-4 md:p-6">{props.children}</main>

@@ -4,7 +4,7 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly kind?: string, readonly needToken?: boolean) { super(message); }
 }
 
-function headers(): Record<string, string> {
+export function headers(): Record<string, string> {
   const t = localStorage.getItem(TOKEN_KEY);
   return t ? { Authorization: `Bearer ${t}` } : {};
 }

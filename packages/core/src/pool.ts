@@ -39,6 +39,7 @@ export interface Lease {
 }
 
 export const ANON = "__anon__";
+export type AuthMode = "login" | "prefer" | "anon";
 
 export function cookieHeader(raw: string): string {
   raw = raw.trim();
@@ -84,12 +85,26 @@ export class CookiePool {
 
   private rand([a, b]: [number, number]) { return (a + Math.random() * Math.max(0, b - a)) * 1000; }
 
-  async acquire(needLogin: boolean, signal?: AbortSignal): Promise<Lease> {
+  /**
+   * mode:
+   *  - login:  必须用账号 (历史弹幕)
+   *  - prefer: 有可用账号就只用账号 (宁可等), 没有才匿名. 实时池/BAS 专包在匿名时只返回部分弹幕, 必须走这个
+   *  - anon:   账号忙时可以用匿名通道兜底 (解析视频信息等无差别的接口)
+   * pin: 指定账号 (比如用自己的账号解析私密收藏夹)
+   */
+  async acquire(mode: AuthMode | boolean, signal?: AbortSignal, pin?: string): Promise<Lease> {
+    if (typeof mode === "boolean") mode = mode ? "login" : "prefer";
     for (;;) {
       if (signal?.aborted) throw new BiliError("aborted", "已取消");
       const cands: string[] = [];
-      for (const a of this.accounts.values()) if (a.status !== "invalid") cands.push(a.id);
-      if (!needLogin) cands.push(ANON);
+      if (pin) {
+        const a = this.accounts.get(pin);
+        if (!a || a.status === "invalid") throw new BiliError("auth", "指定的账号不可用 (已失效或已删除)");
+        cands.push(pin);
+      } else {
+        for (const a of this.accounts.values()) if (a.status !== "invalid") cands.push(a.id);
+        if (mode === "anon" || (mode === "prefer" && cands.length === 0)) cands.push(ANON);
+      }
       if (cands.length === 0) throw new BiliError("auth", "没有可用的登录凭证, 请先扫码登录或添加 SESSDATA");
       const now = Date.now();
       let best: AccountRuntime | null = null, bestAt = Infinity;

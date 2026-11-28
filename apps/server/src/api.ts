@@ -3,7 +3,7 @@ import { streamSSE, stream } from "hono/streaming";
 import { BiliError, KIND_LABEL, maskCookie, xmlChunks, csvChunks, SOURCE_LABEL, type Danmaku } from "@bdc/core";
 import type { Engine } from "./engine.ts";
 import { hub, type ServerEvent } from "./events.ts";
-import { DM_COLS, type DmRow } from "./db.ts";
+import { DM_COLS, bigrams, type DmRow } from "./db.ts";
 import { importLegacy } from "./legacy.ts";
 
 const VERSION = "3.0.0-alpha.1";
@@ -46,6 +46,7 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
 
   // ---- 总览 ----
   api.get("/stats", (c) => c.json(engine.stats()));
+  api.get("/stats/requests", (c) => c.json(engine.requestSeries(Math.min(180, Number(c.req.query("minutes") ?? 30)))));
   api.get("/stats/daily", (c) => {
     // 全库: 每天新增 (按弹幕发送日) 最近 N 天 + 每天抓到的 (first_seen)
     const days = Number(c.req.query("days") ?? 180);
@@ -105,8 +106,26 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
 
   // ---- 解析 / 任务 ----
   api.post("/resolve", async (c) => {
-    const { input } = await c.req.json();
-    return c.json(await engine.resolve(String(input ?? "")));
+    const { input, account } = await c.req.json();
+    return c.json(await engine.resolve(String(input ?? ""), { account }));
+  });
+  /** 流式解析: 每解析出一批分P就推一行 NDJSON, 收藏夹很大时前端能实时看到进度 */
+  api.post("/resolve/stream", async (c) => {
+    const { input, account } = await c.req.json();
+    const abort = new AbortController();
+    return stream(c, async (s) => {
+      s.onAbort(() => abort.abort());
+      const send = (o: unknown) => s.write(JSON.stringify(o) + "\n");
+      try {
+        const res = await engine.resolve(String(input ?? ""), {
+          account, signal: abort.signal,
+          onProgress: (p) => void send({ type: "progress", stage: p.stage, found: p.found, items: p.items?.map((i) => ({ cid: i.cid, title: i.title, videoTitle: i.videoTitle, bvid: i.bvid })) }),
+        });
+        await send({ type: "result", result: res });
+      } catch (e) {
+        await send({ type: "error", error: e instanceof BiliError ? `${KIND_LABEL[e.kind]}: ${e.message}` : String(e), kind: e instanceof BiliError ? e.kind : undefined });
+      }
+    });
   });
   api.get("/groups", (c) => c.json(engine.groups()));
   api.get("/tasks", (c) => c.json(engine.allTasks()));
@@ -121,21 +140,22 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
   });
   api.post("/tasks/batch", async (c) => {
     const { ids, action, purge } = await c.req.json();
+    const skipped: string[] = [];
     for (const id of ids as string[]) {
-      if (action === "start") engine.startHistory(id);
+      if (action === "start") { const r = engine.startHistory(id); if (!r.ok) skipped.push(id); }
       else if (action === "pause") engine.pauseHistory(id);
       else if (action === "monitor-on") engine.setMonitor(id, true);
       else if (action === "monitor-off") engine.setMonitor(id, false);
     }
     if (action === "delete") engine.deleteTasks(ids, !!purge);
-    return c.json({ ok: true });
+    return c.json({ ok: true, skipped: skipped.length, note: skipped.length ? `${skipped.length} 个任务已进入过实时监听, 不能补充爬取历史 (可在详情页从头重爬)` : undefined });
   });
 
   api.get("/tasks/:id", (c) => {
     const t = engine.task(c.req.param("id"));
     return t ? c.json(t) : c.json({ ok: false, error: "任务不存在" }, 404);
   });
-  api.post("/tasks/:id/history/start", (c) => { engine.startHistory(c.req.param("id")); return c.json({ ok: true }); });
+  api.post("/tasks/:id/history/start", (c) => { const r = engine.startHistory(c.req.param("id")); return c.json(r.ok ? { ok: true } : { ok: false, error: r.reason }, r.ok ? 200 : 409); });
   api.post("/tasks/:id/history/restart", (c) => { engine.startHistory(c.req.param("id"), { restart: true }); return c.json({ ok: true }); });
   api.post("/tasks/:id/history/pause", (c) => { engine.pauseHistory(c.req.param("id")); return c.json({ ok: true }); });
   api.post("/tasks/:id/monitor", async (c) => {
@@ -161,7 +181,7 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
     const daily = db.prepare(`SELECT date(ctime+28800,'unixepoch') AS d, COUNT(*) AS n FROM danmaku WHERE cid=? GROUP BY d ORDER BY d`).all(cid);
     const dur = (t.duration ?? 0) * 1000 || ((db.prepare("SELECT MAX(progress) AS m FROM danmaku WHERE cid=?").get(cid) as any)?.m ?? 0) + 1;
     const binMs = Math.max(1000, Math.ceil(dur / 120));
-    const density = db.prepare(`SELECT progress/? AS b, COUNT(*) AS n FROM danmaku WHERE cid=? GROUP BY b ORDER BY b`).all(binMs, cid);
+    const density = db.prepare(`SELECT CAST(progress / ? AS INTEGER) AS b, COUNT(*) AS n FROM danmaku WHERE cid=? GROUP BY b ORDER BY b`).all(binMs, cid);
     const modes = db.prepare(`SELECT mode, COUNT(*) AS n FROM danmaku WHERE cid=? GROUP BY mode ORDER BY n DESC`).all(cid);
     const sources = db.prepare(`SELECT source, COUNT(*) AS n FROM danmaku WHERE cid=? GROUP BY source`).all(cid).map((r: any) => ({ ...r, label: SOURCE_LABEL[r.source] }));
     const hours = db.prepare(`SELECT CAST(strftime('%H', ctime+28800, 'unixepoch') AS INTEGER) AS h, COUNT(*) AS n FROM danmaku WHERE cid=? GROUP BY h ORDER BY h`).all(cid);
@@ -170,7 +190,18 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
     const users = (db.prepare(`SELECT COUNT(DISTINCT mid_hash) AS n FROM danmaku WHERE cid=?`).get(cid) as any).n;
     const steps = db.prepare(`SELECT at, date, fetched, added FROM steps WHERE task_id=? ORDER BY at DESC LIMIT 400`).all(t.id).reverse();
     const rounds = db.prepare(`SELECT at, added, deleted, evicted, recovered, fetched, bili_count AS biliCount, local_count AS localCount, ms, interval FROM rounds WHERE task_id=? ORDER BY at DESC LIMIT 300`).all(t.id).reverse();
-    return c.json({ daily, density: { binMs, bins: density }, modes, sources, hours, topContent, topUsers, users, steps, rounds });
+    const causes = db.prepare(`SELECT missing_kind AS kind, missing_cause AS cause, COUNT(*) AS n FROM danmaku WHERE cid=? AND missing_since IS NOT NULL GROUP BY missing_kind, missing_cause`).all(cid);
+    // 疑似屏蔽词: 在 "已删除" 里出现得远比在全部弹幕里频繁的 2 字片段
+    const del = db.prepare(`SELECT content FROM danmaku WHERE cid=? AND missing_kind=1 LIMIT 5000`).all(cid) as { content: string }[];
+    let keywords: { word: string; n: number; lift: number }[] = [];
+    if (del.length >= 3) {
+      const base = db.prepare(`SELECT content FROM danmaku WHERE cid=? ORDER BY random() LIMIT 20000`).all(cid) as { content: string }[];
+      const cnt = (rows: { content: string }[]) => { const m = new Map<string, number>(); for (const r of rows) for (const g of bigrams(r.content)) m.set(g, (m.get(g) ?? 0) + 1); return m; };
+      const dm = cnt(del), bm = cnt(base);
+      keywords = [...dm].filter(([, n]) => n >= 2).map(([word, n]) => ({ word, n, lift: (n / del.length) / (((bm.get(word) ?? 0) + 1) / (base.length + 1)) }))
+        .sort((a, b) => b.lift * Math.log(1 + b.n) - a.lift * Math.log(1 + a.n)).slice(0, 20);
+    }
+    return c.json({ daily, density: { binMs, bins: density }, modes, sources, hours, topContent, topUsers, users, steps, rounds, causes, keywords });
   });
 
   /** 弹幕浏览 */
@@ -183,6 +214,8 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
     if (q.q) { where.push("content LIKE ?"); args.push(`%${q.q}%`); }
     if (q.missing === "1") where.push("missing_since IS NOT NULL");
     if (q.missing === "deleted") where.push("missing_kind=1");
+    if (q.missing === "system") where.push("missing_kind=1 AND missing_cause=1");
+    if (q.missing === "user") where.push("missing_kind=1 AND missing_cause=2");
     if (q.advanced === "1") where.push("mode>=7");
     if (q.source) { where.push("source=?"); args.push(+q.source); }
     if (q.user) { where.push("mid_hash=?"); args.push(q.user); }
@@ -195,15 +228,37 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
   });
 
   /** 导出 (流式, 百万级也不会占满内存) */
+  /** 导出前预估条数 */
+  api.get("/tasks/:id/export/count", (c) => {
+    const t = engine.task(c.req.param("id"));
+    if (!t) return c.json({ ok: false, error: "任务不存在" }, 404);
+    const r = db.prepare(`SELECT COUNT(*) AS total, IFNULL(SUM(missing_kind=1),0) AS deleted, IFNULL(SUM(missing_kind=1 AND missing_cause=1),0) AS system, IFNULL(SUM(missing_kind=1 AND missing_cause=2),0) AS user, IFNULL(SUM(missing_kind=2),0) AS evicted, IFNULL(SUM(mode>=7),0) AS advanced FROM danmaku WHERE cid=?`).get(t.cid);
+    return c.json(r);
+  });
   api.get("/tasks/:id/export", (c) => {
     const t = engine.task(c.req.param("id"));
     if (!t) return c.json({ ok: false, error: "任务不存在" }, 404);
-    const fmt = c.req.query("format") ?? "xml";
-    const onlyAlive = c.req.query("alive") === "1";
-    const includeWeight = c.req.query("weight") === "1";
+    const q = c.req.query();
+    const fmt = q.format ?? "xml";
+    const includeWeight = q.weight === "1";
+    // 筛选: deleted=include|exclude|only|system|user, evicted=include|exclude, advanced=1, from/to=unix 秒, minWeight, kw=空格分隔的屏蔽词
+    const where = ["cid=?"];
+    const args: any[] = [t.cid];
+    if (q.alive === "1" || q.deleted === "exclude") where.push("(missing_kind IS NULL OR missing_kind<>1)");
+    if (q.deleted === "only") where.push("missing_kind=1");
+    if (q.deleted === "system") where.push("missing_kind=1 AND missing_cause=1");
+    if (q.deleted === "user") where.push("missing_kind=1 AND missing_cause=2");
+    if (q.deleted === "no-system") where.push("NOT (missing_kind=1 AND COALESCE(missing_cause,0)=1)");
+    if (q.deleted === "no-user") where.push("NOT (missing_kind=1 AND COALESCE(missing_cause,0)=2)");
+    if (q.evicted === "exclude") where.push("(missing_kind IS NULL OR missing_kind<>2)");
+    if (q.advanced === "1") where.push("mode>=7");
+    if (q.from) { where.push("ctime>=?"); args.push(+q.from); }
+    if (q.to) { where.push("ctime<=?"); args.push(+q.to); }
+    if (q.minWeight) { where.push("(weight=0 OR weight>=?)"); args.push(+q.minWeight); }
+    for (const k of (q.kw ?? "").split(/\s+/).filter(Boolean).slice(0, 20)) { where.push("content NOT LIKE ?"); args.push(`%${k}%`); }
     const iter = function* () {
-      const stmt = db.prepare(`SELECT ${DM_COLS} FROM danmaku WHERE cid=? ${onlyAlive ? "AND missing_since IS NULL" : ""} ORDER BY progress`);
-      for (const r of stmt.iterate(t.cid) as Iterable<DmRow>) yield r as unknown as Danmaku & DmRow;
+      const stmt = db.prepare(`SELECT ${DM_COLS} FROM danmaku WHERE ${where.join(" AND ")} ORDER BY progress`);
+      for (const r of stmt.iterate(...args) as Iterable<DmRow>) yield r as unknown as Danmaku & DmRow;
     };
     const safe = (t.title || String(t.cid)).replace(/[\\/:*?"<>|]/g, "_").slice(0, 80);
     const ext = fmt === "csv" ? "csv" : fmt === "json" ? "json" : "xml";
@@ -224,7 +279,7 @@ export function createApi(engine: Engine, opts: { token?: string; legacyDir?: st
   api.get("/rescued", (c) => {
     const limit = Math.min(500, Number(c.req.query("limit") ?? 100));
     const rows = db.prepare(`SELECT d.cid, d.id, d.content, d.ctime, d.progress, d.color, d.mode, d.missing_since AS missingSince,
-      (SELECT title FROM tasks t WHERE t.cid=d.cid LIMIT 1) AS title, (SELECT id FROM tasks t WHERE t.cid=d.cid LIMIT 1) AS taskId
+      d.missing_cause AS cause, (SELECT title FROM tasks t WHERE t.cid=d.cid LIMIT 1) AS title, (SELECT id FROM tasks t WHERE t.cid=d.cid LIMIT 1) AS taskId
       FROM danmaku d WHERE d.missing_kind=1 ORDER BY d.missing_since DESC LIMIT ?`).all(limit);
     return c.json(rows);
   });

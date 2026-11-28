@@ -11,6 +11,8 @@ export interface RoundResult {
   advanced: number;
   /** 上一轮之后新发送的弹幕数 (实时池会随机返回不同子集, 所以 added 不能代表活跃度) */
   fresh: number;
+  /** 为确认删除而额外复查的次数 */
+  rechecks: number;
   deleted: number;
   evicted: number;
   recovered: number;
@@ -48,7 +50,7 @@ export async function runRealtimeRound(ctx: RoundContext): Promise<RoundResult &
   // webView 的 segTotal 经常是上限值 (短视频也给 100), 有时长时按时长算; 不知道时长就遇到连续空段提前停
   const byDuration = ctx.duration ? Math.max(1, Math.ceil((ctx.duration * 1000) / page)) : 0;
   const total = byDuration ? Math.min(byDuration, view.segTotal || byDuration) : (view.segTotal || 100);
-  const res: RoundResult = { at, segments: total, fetched: 0, added: 0, advanced: 0, fresh: 0, deleted: 0, evicted: 0, recovered: 0, biliCount: view.count, ms: 0 };
+  const res: RoundResult = { at, segments: total, fetched: 0, added: 0, advanced: 0, fresh: 0, rechecks: 0, deleted: 0, evicted: 0, recovered: 0, biliCount: view.count, ms: 0 };
 
   const special = view.specialDms;
   const known = new Set(ctx.knownSpecial ?? []);
@@ -72,7 +74,23 @@ export async function runRealtimeRound(ctx: RoundContext): Promise<RoundResult &
     }
     const r = await store.ingest(cid, list, Source.Realtime, at);
     res.added += r.added; res.advanced += r.advanced;
-    const m = await store.realtimeReconcile(cid, (i - 1) * page, i * page, list, at, ctx.prevRoundAt);
+    // 复查: 实时池的返回并不稳定, 有弹幕要被判定消失时, 再拉两次取并集, 仍然不在才算
+    let merged = list;
+    if (ctx.prevRoundAt && store.realtimeWouldConfirm && (await store.realtimeWouldConfirm(cid, (i - 1) * page, i * page, list, at)) > 0) {
+      const seen = new Map(list.map((d) => [d.id, d]));
+      for (let k = 0; k < 2; k++) {
+        const extra = await client.segment(cid, i, ctx.signal, ctx.aid);
+        res.fetched += extra.length;
+        for (const d of extra) if (!seen.has(d.id)) seen.set(d.id, d);
+        res.rechecks++;
+      }
+      merged = [...seen.values()];
+      if (merged.length > list.length) {
+        const r2 = await store.ingest(cid, merged, Source.Realtime, at);
+        res.added += r2.added; res.advanced += r2.advanced;
+      }
+    }
+    const m = await store.realtimeReconcile(cid, (i - 1) * page, i * page, merged, at, ctx.prevRoundAt);
     res.deleted += m.deleted; res.evicted += m.evicted; res.recovered += m.recovered;
   }
   res.segments = used;

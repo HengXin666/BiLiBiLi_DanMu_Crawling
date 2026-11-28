@@ -50,6 +50,7 @@ export function openDb(path: string): DatabaseSync {
   const cols = new Set((db.prepare("PRAGMA table_info(danmaku)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("rt_miss")) db.exec("ALTER TABLE danmaku ADD COLUMN rt_miss INTEGER NOT NULL DEFAULT 0");
   if (!cols.has("rt_hits")) db.exec("ALTER TABLE danmaku ADD COLUMN rt_hits INTEGER NOT NULL DEFAULT 0");
+  if (!cols.has("missing_cause")) db.exec("ALTER TABLE danmaku ADD COLUMN missing_cause INTEGER");
   if (!cols.has("rt_lp")) db.exec("ALTER TABLE danmaku ADD COLUMN rt_lp REAL NOT NULL DEFAULT 0");
   return db;
 }
@@ -80,9 +81,9 @@ export class SqliteStore implements DanmakuStore {
     this.latest = db.prepare(`SELECT max_ctime AS m FROM cids WHERE cid=?`);
     this.seen = db.prepare(`UPDATE danmaku SET rt_seen=?, rt_miss=0, rt_lp=0, rt_hits=rt_hits+1 WHERE cid=? AND id=?`);
     this.missOnce = db.prepare(`UPDATE danmaku SET rt_miss=?, rt_lp=? WHERE cid=? AND id=?`);
-    this.recover = db.prepare(`UPDATE danmaku SET missing_since=NULL, missing_kind=NULL WHERE cid=? AND id=? AND missing_since IS NOT NULL`);
+    this.recover = db.prepare(`UPDATE danmaku SET missing_since=NULL, missing_kind=NULL, missing_cause=NULL WHERE cid=? AND id=? AND missing_since IS NOT NULL`);
     // 见过、还没判定消失的
-    this.prevAlive = db.prepare(`SELECT id, ctime, rt_miss, rt_lp FROM danmaku WHERE cid=? AND rt_seen IS NOT NULL AND missing_since IS NULL AND progress>=? AND progress<?`);
+    this.prevAlive = db.prepare(`SELECT id, ctime, rt_miss, rt_lp, rt_seen FROM danmaku WHERE cid=? AND rt_seen IS NOT NULL AND missing_since IS NULL AND progress>=? AND progress<?`);
     this.markMissing = db.prepare(`UPDATE danmaku SET missing_since=?, missing_kind=?, rt_miss=?, rt_lp=? WHERE cid=? AND id=? AND missing_since IS NULL`);
     this.bumpMissing = db.prepare(`UPDATE cids SET deleted=deleted+?, evicted=evicted+? WHERE cid=?`);
   }
@@ -119,6 +120,21 @@ export class SqliteStore implements DanmakuStore {
    *   累计概率低于 1e-5 且至少连续缺席 4 轮才判定消失 (单轮返回率按最多 95% 计; 不抽样的分段 4 轮确认, 抽样一半的要 ~17 轮).
    *   再按发送时间区分: 比本轮分段里现存最早的弹幕还新 -> 删除/屏蔽; 否则 -> 可能是池满被挤出.
    */
+  private decide(cid: number, fromMs: number, toMs: number, ids: Set<string>, roundAt: number) {
+    const alive = this.prevAlive.all(cid, fromMs, toMs) as { id: string; ctime: number; rt_miss: number; rt_lp: number; rt_seen: number }[];
+    if (!alive.length) return { alive, step: 0, confirm: [] as typeof alive };
+    let hit = 0;
+    for (const a of alive) if (ids.has(a.id)) hit++;
+    const r = Math.min(0.95, hit / alive.length);
+    const step = Math.log(1 - r);
+    const confirm = alive.filter((a) => !ids.has(a.id) && a.rt_lp + step < LOG_CONFIRM && a.rt_miss + 1 >= MIN_MISSES && roundAt - a.rt_seen >= MIN_ABSENT_SEC);
+    return { alive, step, confirm };
+  }
+
+  realtimeWouldConfirm(cid: number, fromMs: number, toMs: number, present: Danmaku[], roundAt: number): number {
+    return this.decide(cid, fromMs, toMs, new Set(present.map((d) => d.id)), roundAt).confirm.length;
+  }
+
   realtimeReconcile(cid: number, fromMs: number, toMs: number, present: Danmaku[], roundAt: number, prevRoundAt: number | null): MissingResult {
     return tx(this.db, () => {
       const res = { deleted: 0, evicted: 0, recovered: 0 };
@@ -126,16 +142,13 @@ export class SqliteStore implements DanmakuStore {
       let oldest = Infinity;
       for (const d of present) { ids.add(d.id); if (!isProtected(d) && d.ctime < oldest) oldest = d.ctime; }
       if (prevRoundAt !== null && present.length) {
-        const alive = this.prevAlive.all(cid, fromMs, toMs) as { id: string; ctime: number; rt_miss: number; rt_lp: number }[];
+        const { alive, step, confirm } = this.decide(cid, fromMs, toMs, ids, roundAt);
+        const confirmIds = new Set(confirm.map((a) => a.id));
         if (alive.length) {
-          let hit = 0;
-          for (const a of alive) if (ids.has(a.id)) hit++;
-          const r = Math.min(0.95, hit / alive.length);
-          const step = Math.log(1 - r);
           for (const a of alive) {
             if (ids.has(a.id)) continue;
             const lp = a.rt_lp + step;
-            if (lp < LOG_CONFIRM && a.rt_miss + 1 >= MIN_MISSES) {
+            if (confirmIds.has(a.id)) {
               const kind = a.ctime > oldest ? 1 : 2;
               const ch = this.markMissing.run(roundAt, kind, a.rt_miss + 1, lp, cid, a.id);
               if (Number(ch.changes)) kind === 1 ? res.deleted++ : res.evicted++;
@@ -158,6 +171,8 @@ export class SqliteStore implements DanmakuStore {
 const LOG_CONFIRM = Math.log(1e-5);
 /** 即使返回率很高, "全量" 响应也会偶尔漏掉个别弹幕, 所以至少连续缺席这么多轮 */
 const MIN_MISSES = 4;
+/** 并且距离最后一次看到至少过了这么久 (秒) */
+const MIN_ABSENT_SEC = 30 * 60;
 
 export interface DmRow {
   id: string; progress: number; mode: number; fontsize: number; color: number; midHash: string; content: string; ctime: number;
@@ -165,4 +180,35 @@ export interface DmRow {
 }
 
 export const DM_COLS = `id, progress, mode, fontsize, color, mid_hash AS midHash, content, ctime, weight, COALESCE(action,'') AS action, pool, attr,
-  animation, colorful, source, first_seen AS firstSeen, missing_since AS missingSince, missing_kind AS missingKind`;
+  animation, colorful, source, first_seen AS firstSeen, missing_since AS missingSince, missing_kind AS missingKind, missing_cause AS missingCause`;
+
+/** 文本切成 2 字片段 (去掉空白和标点), 用来找 "被一起删掉的弹幕共有的词" */
+export function bigrams(s: string): Set<string> {
+  const t = s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+  const out = new Set<string>();
+  for (let i = 0; i + 2 <= t.length; i++) out.add(t.slice(i, i + 2));
+  return out;
+}
+const COMMON = new Set(["哈哈", "啊啊", "awsl", "23", "33", "66", "77", "88", "前方", "高能"]);
+
+/**
+ * B 站不会告诉我们弹幕为什么没了, 只能推测:
+ *  - 同一轮里一下子没了好几条 (>=3), 或者和最近被删的弹幕共享同一个词 (>=3 条): 疑似系统和谐 / 屏蔽词刷盘 -> 1
+ *  - 零星一条: 更像发送者自己删除、UP 主删除或被举报 -> 2
+ */
+export function classifyDeletions(db: DatabaseSync, cid: number, roundAt: number) {
+  const now = db.prepare("SELECT id, content FROM danmaku WHERE cid=? AND missing_since=? AND missing_kind=1").all(cid, roundAt) as { id: string; content: string }[];
+  if (!now.length) return;
+  const recent = db.prepare("SELECT content FROM danmaku WHERE cid=? AND missing_kind=1 AND missing_since>=?").all(cid, roundAt - 7 * 86400) as { content: string }[];
+  const df = new Map<string, number>();
+  for (const r of recent) for (const g of bigrams(r.content)) if (!COMMON.has(g)) df.set(g, (df.get(g) ?? 0) + 1);
+  const batch = now.length >= 3;
+  const upd = db.prepare("UPDATE danmaku SET missing_cause=? WHERE cid=? AND id=?");
+  tx(db, () => {
+    for (const r of now) {
+      let shared = false;
+      for (const g of bigrams(r.content)) if ((df.get(g) ?? 0) >= 3) { shared = true; break; }
+      upd.run(batch || shared ? 1 : 2, cid, r.id);
+    }
+  });
+}

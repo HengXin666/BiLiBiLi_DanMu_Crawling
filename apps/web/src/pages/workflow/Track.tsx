@@ -144,7 +144,7 @@ function RequestCard({ r, highlight }: { r: SavedRequest; highlight?: boolean })
                 <div className="grid grid-cols-3 gap-3">
                   <Stat label="弹幕" value={status.totals.danmaku} className="py-3" />
                   <Stat label="神弹幕" value={status.totals.advanced} className="py-3" />
-                  <Stat label="抢救 (已删除)" value={status.totals.deleted} className="py-3" />
+                  <Stat label="B站已删除 (已保存)" value={status.totals.deleted} className="py-3" />
                 </div>
                 {status.phase !== "monitoring" && status.phase !== "done" && <Progress value={Math.round(overall * 100)} />}
                 <div className="max-h-64 divide-y overflow-auto rounded-xl border text-sm">

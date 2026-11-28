@@ -22,7 +22,7 @@ export function renderStatus(s: Status, qrText?: string, author?: string): strin
     L.push(`凭证只在本次 Actions 运行内存中使用${process.env.BDC_STATE_KEY ? ", 续跑时以加密形式保存" : ""}, 日志中已打码, 不会写进 Issue.`);
     L.push("");
   }
-  L.push(`| 模式 | 弹幕 | 神弹幕 | 抢救 (已删除) |`);
+  L.push(`| 模式 | 弹幕 | 神弹幕 | B站已删除 (已保存) |`);
   L.push(`|---|---:|---:|---:|`);
   L.push(`| ${MODE_TEXT[s.mode]} | **${num(s.totals.danmaku)}** | ${num(s.totals.advanced)} | ${num(s.totals.deleted)} |`);
   L.push("");
