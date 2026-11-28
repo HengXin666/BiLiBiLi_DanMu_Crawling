@@ -16,6 +16,8 @@ export type FetchLike = (
   },
 ) => Promise<Response>;
 
+/** 机房 IP (如 GitHub Actions) 用浏览器 UA 请求部分接口会被 412, 换成客户端 UA 通常可以 */
+export const ALT_UA = "okhttp/4.9.3";
 export const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -50,10 +52,12 @@ export class BiliClient {
     this.f = opts.fetch ?? ((u, i) => fetch(u, i));
   }
 
-  private headers(lease: Lease): Record<string, string> {
+  /** 当前优先的 UA; 遇到 412 时换另一个试一次, 成功就切换 */
+  private ua = UA;
+  private headers(lease: Lease, ua = this.ua): Record<string, string> {
     if (this.opts.browser) return {};
     const h: Record<string, string> = {
-      "User-Agent": UA,
+      "User-Agent": ua,
       Referer: "https://www.bilibili.com/",
       Origin: "https://www.bilibili.com",
       Accept: "*/*",
@@ -79,7 +83,12 @@ export class BiliClient {
       o.signal?.addEventListener("abort", onAbort, { once: true });
       const timer = setTimeout(() => ctl.abort(), this.opts.timeoutMs ?? 15000);
       try {
-        const resp = await this.f(url, { headers: this.headers(lease), signal: ctl.signal });
+        let resp = await this.f(url, { headers: this.headers(lease), signal: ctl.signal });
+        if (resp.status === 412 && !this.opts.browser) {
+          const other = this.ua === UA ? ALT_UA : UA;
+          const r2 = await this.f(url, { headers: this.headers(lease, other), signal: ctl.signal });
+          if (r2.status !== 412) ((this.ua = other), (resp = r2));
+        }
         if (resp.status === 412 || resp.status === 429)
           throw new BiliError("rate", `HTTP ${resp.status} 请求被风控拦截`, resp.status);
         if (resp.status === 404) throw new BiliError("notfound", "HTTP 404");
