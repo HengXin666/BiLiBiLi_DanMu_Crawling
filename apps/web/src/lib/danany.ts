@@ -64,6 +64,7 @@ export async function importRawWithAdapter(
   adapterId: string,
   hints: ImportHints = {},
   onProgress?: (p: ImportBytesProgress) => void,
+  config?: Uint8Array,
 ): Promise<Uint8Array> {
   if (!BY_ID.has(adapterId)) throw new Error(`未知的输入格式: ${adapterId}`);
   const client = await getClientAsync();
@@ -74,6 +75,7 @@ export async function importRawWithAdapter(
     chunkSize: 128 * 1024,
     onProgress,
     progressStepUnits: "auto",
+    config,
   });
 }
 
@@ -81,6 +83,7 @@ export async function exportBundle(
   bundle: v3.DanmakuBundle | Uint8Array,
   adapterId: string,
   onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void,
+  config?: Uint8Array,
 ): Promise<{ bytes: Uint8Array; ext: string; mime: string }> {
   const spec = BY_ID.get(adapterId);
   if (!spec?.canExport) throw new Error("该格式不支持导出");
@@ -89,8 +92,8 @@ export async function exportBundle(
   const bytes = client.export(bundle, adapterId, undefined, {
     onProgress: onProgress ?? (() => {}),
     progressStepUnits: "auto",
+    config,
   });
-  if (!bytes.length) throw new Error("导出组件未返回结果");
   return { bytes, ext: spec.ext, mime: spec.mime ?? "application/octet-stream" };
 }
 

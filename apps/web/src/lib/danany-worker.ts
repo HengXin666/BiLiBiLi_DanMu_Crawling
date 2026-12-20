@@ -1,5 +1,11 @@
 import { normalizeInput } from "@ani-uni/dan-any";
-import type { DetaoluMethod, DetaoluOptions } from "./danany-plugins.ts";
+import type {
+  DetaoluMethod,
+  DetaoluOptions,
+  TimelineOptions,
+  TransformOptions,
+} from "./danany-plugins.ts";
+import type { ExportConfigDraft, ImportConfigDraft } from "./danany-options.ts";
 
 export interface StatBucket { label: string; count: number; color?: string }
 export interface StatsPayload {
@@ -35,12 +41,49 @@ export interface BundleSummary {
   heavy: boolean;
 }
 
+export interface BlacklistHitStat {
+  pattern: string;
+  hitCount: number;
+  samples: string[];
+}
+
 export interface DetaoluStats {
   inputCount: number;
   keptCount: number;
   droppedCount: number;
   mergedCount: number;
   batchCount?: number;
+  blacklistHits?: BlacklistHitStat[];
+}
+
+export interface TimelineStats {
+  inputCount: number;
+  keptCount: number;
+  droppedCount: number;
+}
+
+export interface TransformStats {
+  inputCount: number;
+  outputCount: number;
+  sampledDropped: number;
+  placementFolded: number;
+  colorChanged: number;
+}
+
+export interface ProcessPipelineOptions {
+  enableDetaolu: boolean;
+  detaoluMethod: DetaoluMethod;
+  detaolu: DetaoluOptions;
+  timeline?: TimelineOptions;
+  transform?: TransformOptions;
+}
+
+export interface ProcessPipelineStats {
+  inputCount: number;
+  outputCount: number;
+  timeline?: TimelineStats;
+  detaolu?: DetaoluStats;
+  transform?: TransformStats;
 }
 
 export interface ImportResult {
@@ -56,10 +99,9 @@ export interface MergeResult {
   summary: BundleSummary;
 }
 
-export interface DetaoluResult {
+export interface ProcessResult {
   bundleId: string;
-  reportLine: string;
-  stats?: DetaoluStats;
+  stats: ProcessPipelineStats;
   validation: string[];
   summary: BundleSummary;
 }
@@ -72,11 +114,11 @@ interface WorkerExportResult {
 
 export type DanAnyRequest =
   | { id: number; method: "init" }
-  | { id: number; method: "importFile"; bytes: Uint8Array; filename?: string; contentType?: string; adapterId?: string }
+  | { id: number; method: "importFile"; bytes: Uint8Array; filename?: string; contentType?: string; adapterId?: string; importConfig?: ImportConfigDraft }
   | { id: number; method: "merge"; ids: string[] }
-  | { id: number; method: "detaolu"; bundleId: string; detaoluMethod: DetaoluMethod; options: DetaoluOptions }
+  | { id: number; method: "process"; bundleId: string; pipeline: ProcessPipelineOptions }
   | { id: number; method: "stats"; bundleId: string }
-  | { id: number; method: "export"; bundleId: string; adapterId: string }
+  | { id: number; method: "export"; bundleId: string; adapterId: string; exportConfig?: ExportConfigDraft }
   | { id: number; method: "csv"; bundleId: string }
   | { id: number; method: "release"; ids: string[] };
 
@@ -93,8 +135,16 @@ type WorkerResponse =
   | { id: number; progress: DanAnyProgress };
 
 function transferables(msg: DanAnyRequest): Transferable[] {
-  if ("bytes" in msg && msg.bytes.buffer instanceof ArrayBuffer) return [msg.bytes.buffer];
-  return [];
+  const list: Transferable[] = [];
+  if ("bytes" in msg && msg.bytes.buffer instanceof ArrayBuffer) list.push(msg.bytes.buffer);
+  if (
+    msg.method === "importFile" &&
+    msg.importConfig?.walBytes &&
+    msg.importConfig.walBytes.buffer instanceof ArrayBuffer
+  ) {
+    list.push(msg.importConfig.walBytes.buffer);
+  }
+  return list;
 }
 
 class DanAnyWorkerClient {
@@ -160,13 +210,21 @@ class DanAnyWorkerClient {
     file: File,
     adapterId?: string,
     onProgress?: (p: DanAnyProgress) => void,
+    importConfig?: ImportConfigDraft,
   ): Promise<ImportResult> {
     const { bytes, filename } = await normalizeInput(file);
+    const clonedConfig = importConfig
+      ? {
+          ...importConfig,
+          walBytes: importConfig.walBytes ? importConfig.walBytes.slice() : undefined,
+        }
+      : undefined;
     return this.call<ImportResult>("importFile", {
       bytes,
       filename,
       contentType: file.type,
       adapterId,
+      importConfig: clonedConfig,
     }, onProgress);
   }
 
@@ -174,17 +232,12 @@ class DanAnyWorkerClient {
     return this.call<MergeResult>("merge", { ids }, onProgress);
   }
 
-  detaolu(
+  process(
     bundleId: string,
-    method: DetaoluMethod,
-    options: DetaoluOptions,
+    pipeline: ProcessPipelineOptions,
     onProgress?: (p: DanAnyProgress) => void,
-  ): Promise<DetaoluResult> {
-    return this.call<DetaoluResult>("detaolu", {
-      bundleId,
-      detaoluMethod: method,
-      options,
-    }, onProgress);
+  ): Promise<ProcessResult> {
+    return this.call<ProcessResult>("process", { bundleId, pipeline }, onProgress);
   }
 
   stats(bundleId: string, onProgress?: (p: DanAnyProgress) => void): Promise<StatsPayload> {
@@ -195,8 +248,9 @@ class DanAnyWorkerClient {
     bundleId: string,
     adapterId: string,
     onProgress?: (p: DanAnyProgress) => void,
+    exportConfig?: ExportConfigDraft,
   ): Promise<WorkerExportResult> {
-    return this.call<WorkerExportResult>("export", { bundleId, adapterId }, onProgress);
+    return this.call<WorkerExportResult>("export", { bundleId, adapterId, exportConfig }, onProgress);
   }
 
   csv(bundleId: string, onProgress?: (p: DanAnyProgress) => void): Promise<string> {

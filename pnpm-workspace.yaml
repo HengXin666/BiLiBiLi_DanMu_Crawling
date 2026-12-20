@@ -7,4 +7,4 @@ onlyBuiltDependencies:
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
-  - '@ani-uni/dan-any@3.0.0'
+  - '@ani-uni/dan-any@3.4.2'

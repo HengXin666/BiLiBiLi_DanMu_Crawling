@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@ani-uni/dan-any": "^3.0.0",
+    "@ani-uni/dan-any": "^3.4.1",
     "@bdc/core": "workspace:*",
     "@hx/ui": "file:vendor/hx-ui-2.6.0.tgz",
     "lucide-react": "^1.77.0",

@@ -52,8 +52,8 @@ importers:
   apps/web:
     dependencies:
       '@ani-uni/dan-any':
-        specifier: ^3.0.0
-        version: 3.0.0
+        specifier: ^3.4.1
+        version: 3.4.2
       '@bdc/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -112,8 +112,8 @@ importers:
 
 packages:
 
-  '@ani-uni/dan-any@3.0.0':
-    resolution: {integrity: sha512-V7VhQZVgHrS3K+XuMsVUb7QBvhCR6mvJX1d4+0ngSshFCPIMpTDafQBTx1MAijLslB7tjA6WFYNKODlNkSq+Ug==}
+  '@ani-uni/dan-any@3.4.2':
+    resolution: {integrity: sha512-4hf9khCZ5HRYldpQ85GVArBAL9grFO6ytybSxu2jl4poB+OHklf8sSD6VRK1leU3SOfChI4YORnRAiHVRD0iKQ==}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -2752,7 +2752,7 @@ packages:
 
 snapshots:
 
-  '@ani-uni/dan-any@3.0.0':
+  '@ani-uni/dan-any@3.4.2':
     dependencies:
       '@bufbuild/protobuf': 2.17.0
 

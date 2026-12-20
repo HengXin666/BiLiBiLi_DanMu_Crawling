@@ -26,6 +26,8 @@ const PLUGIN_LABEL: Record<string, string> = {
   "dan_any.plugin.detaolu": "去重与过滤",
   "dan_any.plugin.weight-formula": "权重计算",
   "dan_any.plugin.analytics": "统计分析",
+  "dan_any.plugin.ad-offset": "时间轴调整",
+  "dan_any.plugin.transform": "展示变换",
 };
 
 const METHOD_LABEL: Record<string, string> = {

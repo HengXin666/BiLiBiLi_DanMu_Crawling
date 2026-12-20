@@ -15,22 +15,31 @@ import {
   dailyHeatmap,
   DEFAULT_DETAOLU,
   fieldStats,
+  hasActiveTimeline,
+  hasActiveTransform,
   heatmap,
   parseDetaoluReport,
   probeDefaultWeightSignals,
+  runAdOffset,
   runDetaolu,
+  runTransform,
   type DetaoluOptions,
   type PluginProgress,
 } from "./danany-plugins.ts";
 import { danmakuBundleToCsv } from "./danany-csv.ts";
+import { encodeExportConfig, encodeImportConfig } from "./danany-options.ts";
 import { ProgressBridge } from "./danany-progress.ts";
 import type {
+  BlacklistHitStat,
   BundleSummary,
   DanAnyProgress,
   DanAnyRequest,
   DetaoluStats,
+  ProcessPipelineStats,
   StatBucket,
   StatsPayload,
+  TimelineStats,
+  TransformStats,
   WeightCoverage,
 } from "./danany-worker.ts";
 
@@ -201,6 +210,25 @@ function stageProgress(id: number, label: string, base: number, span: number, to
   };
 }
 
+function mergeBlacklistHits(
+  acc: Map<string, BlacklistHitStat>,
+  incoming: { pattern: string; hitCount: number; samples: string[] }[],
+  sampleLimit: number,
+) {
+  for (const item of incoming) {
+    let cur = acc.get(item.pattern);
+    if (!cur) {
+      cur = { pattern: item.pattern, hitCount: 0, samples: [] };
+      acc.set(item.pattern, cur);
+    }
+    cur.hitCount += item.hitCount;
+    for (const s of item.samples) {
+      if (cur.samples.length >= sampleLimit) break;
+      if (!cur.samples.includes(s)) cur.samples.push(s);
+    }
+  }
+}
+
 async function computeStats(reqId: number, bundleId: string): Promise<StatsPayload> {
   const client = await getClientAsync();
   const bytes = getBundle(bundleId);
@@ -263,6 +291,7 @@ ctx.onmessage = async (event) => {
           adapterId = await withProgress(msg.id, "正在识别格式", () => detectFormat(msg.bytes, hints));
         }
         if (!adapterId) throw new Error("无法识别弹幕格式，请在文件卡片中手动选择输入格式");
+        const importConfigBytes = encodeImportConfig(adapterId, msg.importConfig);
         const raw = await withProgress(msg.id, "正在导入", () =>
           importRawWithAdapter(msg.bytes, adapterId, hints, (p) => {
             // importPush 推送阶段报字节进度; 进入 importFinish (DEDUPE/SERIALIZE/DONE) 后交由 ProgressBridge 接管.
@@ -277,7 +306,7 @@ ctx.onmessage = async (event) => {
               totalBytes: p.totalBytes,
               ratio: p.ratio,
             });
-          }),
+          }, importConfigBytes),
         );
         const summary = await summarize(raw);
         reply(msg.id, {
@@ -300,92 +329,142 @@ ctx.onmessage = async (event) => {
         reply(msg.id, { bundleId: putBundle(bytes, summary), report: await validateBundle(bytes), summary });
         break;
       }
-      case "detaolu": {
+      case "process": {
         const source = getBundle(msg.bundleId);
         assertLight(source, "处理");
-        const options: DetaoluOptions = { ...DEFAULT_DETAOLU, ...msg.options };
-        // UI 按 B 站原生屏蔽权重 0~11 设置, detaolu 内部按 0..1 归一化比较.
-        const normalizedMin = options.minWeight > 0 ? options.minWeight / 11 : 0;
         const client = await getClientAsync();
         const sourceSummary = await getSummary(msg.bundleId);
-        const totalRecords = sourceSummary.records;
-        const needFormula = normalizedMin > 0 && sourceSummary.weight.source !== "preset";
+        const { pipeline } = msg;
 
-        if (!options.nonStrict) {
-          await withProgress(msg.id, "正在处理弹幕", async () => {
-            let current = source;
-            if (needFormula) {
-              current = await applyDefaultWeights(current);
-            }
-            const result = await runDetaolu(current, msg.detaoluMethod, { ...options, minWeight: normalizedMin });
-            const r = parseDetaoluReport(result.report);
-            const summary = await summarize(result.bundle);
-            const stats: DetaoluStats | undefined = r
-              ? {
+        let current = source;
+        let currentRecordCount = sourceSummary.records;
+        let timelineStats: TimelineStats | undefined;
+        let detaoluStats: DetaoluStats | undefined;
+        let transformStats: TransformStats | undefined;
+
+        if (hasActiveTimeline(pipeline.timeline)) {
+          sendProgress(msg.id, { kind: "phase", label: "正在调整时间轴…" });
+          const res = await runAdOffset(current, pipeline.timeline!);
+          current = res.bundle;
+          if (res.report) {
+            timelineStats = {
+              inputCount: res.report.inputCount,
+              keptCount: res.report.keptCount,
+              droppedCount: res.report.droppedCount,
+            };
+            currentRecordCount = res.report.keptCount;
+          }
+        }
+
+        if (pipeline.enableDetaolu) {
+          const options: DetaoluOptions = { ...DEFAULT_DETAOLU, ...pipeline.detaolu };
+          // UI 按 B 站原生屏蔽权重 0~11 设置, detaolu 内部按 0..1 归一化比较.
+          const normalizedMin = options.minWeight > 0 ? options.minWeight / 11 : 0;
+          const needFormula = normalizedMin > 0 && sourceSummary.weight.source !== "preset";
+
+          if (!options.nonStrict) {
+            await withProgress(msg.id, "正在去重与过滤", async () => {
+              if (needFormula) {
+                current = await applyDefaultWeights(current);
+              }
+              const result = await runDetaolu(current, pipeline.detaoluMethod, { ...options, minWeight: normalizedMin });
+              current = result.bundle;
+              const r = parseDetaoluReport(result.report);
+              if (r) {
+                detaoluStats = {
                   inputCount: r.inputCount,
                   keptCount: r.keptCount,
                   droppedCount: r.droppedCount,
                   mergedCount: r.mergedCount,
-                }
-              : undefined;
-            reply(msg.id, {
-              bundleId: putBundle(result.bundle, summary),
-              reportLine: r
-                ? `输入 ${r.inputCount} · 保留 ${r.keptCount} · 丢弃 ${r.droppedCount} · 合并 ${r.mergedCount}`
-                : `${msg.detaoluMethod} 完成`,
-              stats,
-              validation: await validateBundle(result.bundle),
-              summary,
-            });
-          }, totalRecords);
-          break;
-        }
+                  blacklistHits: r.blacklistStats.length
+                    ? r.blacklistStats.map((s) => ({
+                        pattern: s.pattern,
+                        hitCount: s.hitCount,
+                        samples: [...s.samples],
+                      }))
+                    : undefined,
+                };
+                currentRecordCount = r.keptCount;
+              }
+            }, currentRecordCount);
+          } else {
+            if (needFormula) {
+              sendProgress(msg.id, { kind: "phase", label: "正在计算默认权重…" });
+              current = await applyDefaultWeights(current);
+            }
+            const chunks = client.splitBatch(current, { recordsPerChunk: 3000, mode: "fullMetadata" });
+            const parts: Uint8Array[] = [];
+            let inputCount = 0;
+            let keptCount = 0;
+            let droppedCount = 0;
+            let mergedCount = 0;
+            let done = 0;
+            const hitAcc = new Map<string, BlacklistHitStat>();
+            const sampleLimit = Math.max(0, Math.trunc(options.blacklistSampleLimit));
 
-        let current = source;
-        if (needFormula) {
-          sendProgress(msg.id, { kind: "phase", label: "正在计算默认权重…" });
-          current = await applyDefaultWeights(current);
-        }
-        const chunks = client.splitBatch(current, { recordsPerChunk: 3000, mode: "fullMetadata" });
-        const parts: Uint8Array[] = [];
-        let inputCount = 0;
-        let keptCount = 0;
-        let droppedCount = 0;
-        let mergedCount = 0;
-        let done = 0;
-        for (const chunk of chunks) {
-          const span = client.batchSummary(chunk).records;
-          const result = await runDetaolu(
-            chunk,
-            msg.detaoluMethod,
-            { ...options, minWeight: normalizedMin, nonStrict: true },
-            stageProgress(msg.id, "正在处理弹幕…", done, span, totalRecords),
-          );
-          parts.push(result.bundle);
-          done += span;
-          const r = parseDetaoluReport(result.report);
-          if (r) {
-            inputCount += r.inputCount;
-            keptCount += r.keptCount;
-            droppedCount += r.droppedCount;
-            mergedCount += r.mergedCount;
+            for (const chunk of chunks) {
+              const span = client.batchSummary(chunk).records;
+              const result = await runDetaolu(
+                chunk,
+                pipeline.detaoluMethod,
+                { ...options, minWeight: normalizedMin, nonStrict: true },
+                stageProgress(msg.id, "正在去重与过滤…", done, span, currentRecordCount),
+              );
+              parts.push(result.bundle);
+              done += span;
+              const r = parseDetaoluReport(result.report);
+              if (r) {
+                inputCount += r.inputCount;
+                keptCount += r.keptCount;
+                droppedCount += r.droppedCount;
+                mergedCount += r.mergedCount;
+                if (r.blacklistStats.length) {
+                  mergeBlacklistHits(hitAcc, r.blacklistStats, sampleLimit);
+                }
+              }
+            }
+            if (currentRecordCount > 0) sendRecords(msg.id, "正在去重与过滤…", currentRecordCount, currentRecordCount);
+            current = parts.length > 1 ? client.mergeBytes(parts, { dedupe: false }) : (parts[0] ?? current);
+            detaoluStats = {
+              inputCount,
+              keptCount,
+              droppedCount,
+              mergedCount,
+              batchCount: chunks.length,
+              blacklistHits: hitAcc.size ? [...hitAcc.values()] : undefined,
+            };
+            currentRecordCount = keptCount;
           }
         }
-        if (totalRecords > 0) sendRecords(msg.id, "正在处理弹幕…", totalRecords, totalRecords);
-        const processed = parts.length > 1 ? client.mergeBytes(parts, { dedupe: false }) : (parts[0] ?? current);
-        const summary = await summarize(processed);
-        const stats: DetaoluStats = {
-          inputCount,
-          keptCount,
-          droppedCount,
-          mergedCount,
-          batchCount: chunks.length,
+
+        if (hasActiveTransform(pipeline.transform)) {
+          sendProgress(msg.id, { kind: "phase", label: "正在应用展示变换…" });
+          const res = await runTransform(current, pipeline.transform!);
+          current = res.bundle;
+          if (res.report) {
+            transformStats = {
+              inputCount: res.report.inputCount,
+              outputCount: res.report.outputCount,
+              sampledDropped: res.report.sampledDropped,
+              placementFolded: res.report.placementFolded,
+              colorChanged: res.report.colorChanged,
+            };
+            currentRecordCount = res.report.outputCount;
+          }
+        }
+
+        const summary = await summarize(current);
+        const stats: ProcessPipelineStats = {
+          inputCount: sourceSummary.records,
+          outputCount: summary.records,
+          timeline: timelineStats,
+          detaolu: detaoluStats,
+          transform: transformStats,
         };
         reply(msg.id, {
-          bundleId: putBundle(processed, summary),
-          reportLine: `非严格分批 ${chunks.length} 批 · 输入 ${inputCount} · 保留 ${keptCount} · 丢弃 ${droppedCount} · 合并 ${mergedCount}`,
+          bundleId: putBundle(current, summary),
           stats,
-          validation: await validateBundle(processed),
+          validation: await validateBundle(current),
           summary,
         });
         break;
@@ -398,10 +477,11 @@ ctx.onmessage = async (event) => {
         const bytes = getBundle(msg.bundleId);
         assertLight(bytes, "导出");
         const totalRecords = (await getSummary(msg.bundleId)).records;
+        const exportConfigBytes = encodeExportConfig(msg.adapterId, msg.exportConfig);
         const result = await withProgress(
           msg.id,
           "正在导出",
-          () => exportBundle(bytes, msg.adapterId),
+          () => exportBundle(bytes, msg.adapterId, undefined, exportConfigBytes),
           totalRecords,
         );
         reply(msg.id, result, [result.bytes.buffer]);
