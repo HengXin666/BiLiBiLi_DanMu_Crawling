@@ -51,6 +51,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@ani-uni/dan-any':
+        specifier: ^3.4.1
+        version: 3.4.2
       '@bdc/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -108,6 +111,9 @@ importers:
         version: 5.9.3
 
 packages:
+
+  '@ani-uni/dan-any@3.4.2':
+    resolution: {integrity: sha512-4hf9khCZ5HRYldpQ85GVArBAL9grFO6ytybSxu2jl4poB+OHklf8sSD6VRK1leU3SOfChI4YORnRAiHVRD0iKQ==}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -191,6 +197,9 @@ packages:
   '@babel/types@7.29.15':
     resolution: {integrity: sha512-/XKpKDakL//LZ66bq1XsZOswuqeI5MZqPLDu18o3XdkU1fNJ7bdPtzgnc4ZNS+bBGHV0FJG8jjb8SwcC3nNVQQ==}
     engines: {node: '>=6.9.0'}
+
+  '@bufbuild/protobuf@2.17.0':
+    resolution: {integrity: sha512-hcPkSz6D7MiTU/5VBBhK+kxaYDoOdQ6yJRFJ3kS8Nydp+VZXfg1vrpABKPNod8bXMufsVCmiUJVIKFzCzta4uw==}
 
   '@date-fns/tz@1.5.0':
     resolution: {integrity: sha512-lwYN/vDPeNRULcepoE/LO2Pgx+7/RV+S9ARfbc9lr2DtGkOD7pAiruHvbR1RX3Qyf6ja47EWJDMsNK5vK08DJg==}
@@ -2743,6 +2752,10 @@ packages:
 
 snapshots:
 
+  '@ani-uni/dan-any@3.4.2':
+    dependencies:
+      '@bufbuild/protobuf': 2.17.0
+
   '@babel/code-frame@7.29.7':
     dependencies:
       '@babel/helper-validator-identifier': 7.29.7
@@ -2854,6 +2867,8 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.15
       '@babel/helper-validator-identifier': 7.29.7
+
+  '@bufbuild/protobuf@2.17.0': {}
 
   '@date-fns/tz@1.5.0': {}
 
