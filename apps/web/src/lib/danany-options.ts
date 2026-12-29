@@ -20,6 +20,7 @@ export interface ExportOptionCapability {
 }
 
 export interface ImportConfigDraft {
+  allowLossyReimport?: boolean;
   mediaId?: string;
   walBytes?: Uint8Array;
   rowOffset?: number;
@@ -41,6 +42,9 @@ export interface AssConfigDraft {
   fixTimeMs: number;
   bottomReservePx: number;
   scrollArea: number;
+  topArea?: number;
+  bottomIgnoreReserve: boolean;
+  referenceHeight?: number;
   maxDelayMs: number;
   widthScale: number;
   includeRaw: boolean;
@@ -74,6 +78,9 @@ export const DEFAULT_ASS_CONFIG: AssConfigDraft = {
   fixTimeMs: 4000,
   bottomReservePx: 60,
   scrollArea: 1.0,
+  topArea: undefined,
+  bottomIgnoreReserve: false,
+  referenceHeight: undefined,
   maxDelayMs: 2000,
   widthScale: 1.0,
   includeRaw: true,
@@ -181,44 +188,19 @@ export function encodeImportConfig(
 ): Uint8Array | undefined {
   if (!draft) return undefined;
   const cap = importCapabilityOf(adapterId);
-  if (cap.kind === "none") return undefined;
-
-  if (cap.kind === "media_id") {
-    const mediaId = draft.mediaId?.trim();
-    if (!mediaId) return undefined;
-    return toBinary(
-      adapterOptions.AdapterImportOptionsSchema,
-      create(adapterOptions.AdapterImportOptionsSchema, { mediaId }),
-    );
-  }
-  if (cap.kind === "sqlite") {
-    const wal = draft.walBytes && draft.walBytes.length > 0 ? draft.walBytes : undefined;
-    const rowOffset = draft.rowOffset != null && draft.rowOffset >= 0 ? Math.trunc(draft.rowOffset) : undefined;
-    const rowLimit = draft.rowLimit != null && draft.rowLimit > 0 ? Math.trunc(draft.rowLimit) : undefined;
-    if (!wal && rowOffset === undefined && rowLimit === undefined) return undefined;
-    return toBinary(
-      adapterOptions.AdapterImportOptionsSchema,
-      create(adapterOptions.AdapterImportOptionsSchema, { wal, rowOffset, rowLimit }),
-    );
-  }
-  if (cap.kind === "danuni_v2") {
-    const defaultDomain = draft.defaultDomain?.trim();
-    if (!defaultDomain) return undefined;
-    return toBinary(
-      adapterOptions.AdapterImportOptionsSchema,
-      create(adapterOptions.AdapterImportOptionsSchema, { defaultDomain }),
-    );
-  }
-  if (cap.kind === "danuni_v3") {
-    const validate = draft.validate;
-    const instanceId = draft.instanceId?.trim() || undefined;
-    if (validate === undefined && !instanceId) return undefined;
-    return toBinary(
-      adapterOptions.AdapterImportOptionsSchema,
-      create(adapterOptions.AdapterImportOptionsSchema, { validate, instanceId }),
-    );
-  }
-  return undefined;
+  const options = {
+    allowLossyReimport: draft.allowLossyReimport || undefined,
+    mediaId: cap.kind === "media_id" ? draft.mediaId?.trim() || undefined : undefined,
+    wal: cap.kind === "sqlite" && draft.walBytes?.length ? draft.walBytes : undefined,
+    rowOffset: cap.kind === "sqlite" && draft.rowOffset != null && draft.rowOffset >= 0 ? Math.trunc(draft.rowOffset) : undefined,
+    rowLimit: cap.kind === "sqlite" && draft.rowLimit != null && draft.rowLimit > 0 ? Math.trunc(draft.rowLimit) : undefined,
+    defaultDomain: cap.kind === "danuni_v2" ? draft.defaultDomain?.trim() || undefined : undefined,
+    validate: cap.kind === "danuni_v3" ? draft.validate : undefined,
+    instanceId: cap.kind === "danuni_v3" ? draft.instanceId?.trim() || undefined : undefined,
+  };
+  return Object.values(options).some((value) => value !== undefined)
+    ? toBinary(adapterOptions.AdapterImportOptionsSchema, create(adapterOptions.AdapterImportOptionsSchema, options))
+    : undefined;
 }
 
 function mapAssFontSizeMode(mode: AssFontSizeModeValue): ass.AssFontSizeMode {
@@ -234,6 +216,20 @@ function mapEmbedMode(mode: ExportEmbedModeValue | undefined): adapterOptions.Ex
   return undefined;
 }
 
+export function assLayoutOptions(cfg: AssConfigDraft) {
+  const scrollArea = Number.isFinite(cfg.scrollArea) && cfg.scrollArea > 0
+    ? Math.min(1, Math.max(0.1, cfg.scrollArea))
+    : DEFAULT_ASS_CONFIG.scrollArea;
+  return {
+    scrollArea,
+    topArea: cfg.topArea != null && Number.isFinite(cfg.topArea) && cfg.topArea > 0 ? Math.min(1, cfg.topArea) : undefined,
+    bottomIgnoreReserve: cfg.bottomIgnoreReserve,
+    referenceHeight: cfg.referenceHeight != null && Number.isFinite(cfg.referenceHeight) && cfg.referenceHeight >= 1
+      ? Math.min(0xffffffff, Math.trunc(cfg.referenceHeight))
+      : undefined,
+  };
+}
+
 export function encodeExportConfig(
   adapterId: string,
   draft?: ExportConfigDraft,
@@ -245,9 +241,6 @@ export function encodeExportConfig(
   if (cap.kind === "ass") {
     const cfg = draft.ass;
     if (!cfg) return undefined;
-    const scrollArea = Number.isFinite(cfg.scrollArea) && cfg.scrollArea > 0
-      ? Math.min(1, Math.max(0.1, cfg.scrollArea))
-      : DEFAULT_ASS_CONFIG.scrollArea;
     return toBinary(
       ass.AssOptionsSchema,
       create(ass.AssOptionsSchema, {
@@ -258,7 +251,7 @@ export function encodeExportConfig(
         scrollTimeMs: Math.max(100, Math.trunc(cfg.scrollTimeMs)),
         fixTimeMs: Math.max(100, Math.trunc(cfg.fixTimeMs)),
         bottomReservePx: Math.max(0, Math.trunc(cfg.bottomReservePx)),
-        scrollArea,
+        ...assLayoutOptions(cfg),
         maxDelayMs: Math.max(0, Math.trunc(cfg.maxDelayMs)),
         widthScale: cfg.widthScale > 0 ? cfg.widthScale : DEFAULT_ASS_CONFIG.widthScale,
         includeRaw: cfg.includeRaw,

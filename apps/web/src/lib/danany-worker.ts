@@ -60,6 +60,7 @@ export interface TimelineStats {
   inputCount: number;
   keptCount: number;
   droppedCount: number;
+  clampedCount: number;
 }
 
 export interface TransformStats {
@@ -131,7 +132,7 @@ export type DanAnyProgress =
 
 type WorkerResponse =
   | { id: number; ok: true; result: unknown }
-  | { id: number; ok: false; error: string }
+  | { id: number; ok: false; error: string; lossyAdapterId?: string }
   | { id: number; progress: DanAnyProgress };
 
 function transferables(msg: DanAnyRequest): Transferable[] {
@@ -145,6 +146,12 @@ function transferables(msg: DanAnyRequest): Transferable[] {
     list.push(msg.importConfig.walBytes.buffer);
   }
   return list;
+}
+
+export class LossyReimportError extends Error {
+  constructor(message: string, readonly adapterId: string) {
+    super(message);
+  }
 }
 
 class DanAnyWorkerClient {
@@ -169,7 +176,7 @@ class DanAnyWorkerClient {
       if (!p) return;
       this.pending.delete(msg.id);
       if (msg.ok) p.resolve(msg.result);
-      else p.reject(new Error(msg.error));
+      else p.reject(msg.lossyAdapterId ? new LossyReimportError(msg.error, msg.lossyAdapterId) : new Error(msg.error));
     };
     w.onerror = (e) => this.failAll(new Error(e.message || "Worker 运行失败"));
     w.onmessageerror = () => this.failAll(new Error("Worker 消息传输失败"));

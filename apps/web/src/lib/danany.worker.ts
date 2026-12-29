@@ -1,4 +1,5 @@
 import { fromBinary, ProgressPhase, v3 } from "@ani-uni/dan-any";
+import { BY_ID } from "./danany-catalog.ts";
 import {
   detectFormat,
   ensureReady,
@@ -6,6 +7,7 @@ import {
   formatDanAnyError,
   getClientAsync,
   importRawWithAdapter,
+  isLossyReimportError,
   mergeBundleBytes,
   validateBundle,
 } from "./danany.ts";
@@ -20,7 +22,7 @@ import {
   heatmap,
   parseDetaoluReport,
   probeDefaultWeightSignals,
-  runAdOffset,
+  runTimeline,
   runDetaolu,
   runTransform,
   type DetaoluOptions,
@@ -45,7 +47,7 @@ import type {
 
 type WorkerResponse =
   | { id: number; ok: true; result: unknown }
-  | { id: number; ok: false; error: string }
+  | { id: number; ok: false; error: string; lossyAdapterId?: string }
   | { id: number; progress: DanAnyProgress };
 
 const ctx = self as unknown as {
@@ -141,11 +143,11 @@ async function probeWeightCoverage(
   let formulaSignals = 0;
   try {
     const client = await getClientAsync();
-    // 仅保留 record.id(1)、origin.id/platform/extensions(1,2,11) 与 origin_links(1,2) 做极速探测.
+    // 保留 record.id、来源索引及扩展、关联和共享来源元数据。
     const lean = client.projectBatch(bytes, {
-      topLevelFields: [1, 2, 3],
+      topLevelFields: [1, 2, 3, 11],
       recordFields: [1],
-      originFields: [1, 2, 11],
+      originFields: [1, 2, 7],
       linkFields: [1, 2],
     });
     formulaSignals = await probeDefaultWeightSignals(lean);
@@ -268,6 +270,7 @@ async function computeStats(reqId: number, bundleId: string): Promise<StatsPaylo
 
 ctx.onmessage = async (event) => {
   const msg = event.data;
+  let lossyRetryAdapterId: string | undefined;
   try {
     switch (msg.method) {
       case "init": {
@@ -291,6 +294,7 @@ ctx.onmessage = async (event) => {
           adapterId = await withProgress(msg.id, "正在识别格式", () => detectFormat(msg.bytes, hints));
         }
         if (!adapterId) throw new Error("无法识别弹幕格式，请在文件卡片中手动选择输入格式");
+        if (!msg.importConfig?.allowLossyReimport) lossyRetryAdapterId = adapterId;
         const importConfigBytes = encodeImportConfig(adapterId, msg.importConfig);
         const raw = await withProgress(msg.id, "正在导入", () =>
           importRawWithAdapter(msg.bytes, adapterId, hints, (p) => {
@@ -308,6 +312,7 @@ ctx.onmessage = async (event) => {
             });
           }, importConfigBytes),
         );
+        lossyRetryAdapterId = undefined;
         const summary = await summarize(raw);
         reply(msg.id, {
           bundleId: putBundle(raw, summary),
@@ -343,14 +348,19 @@ ctx.onmessage = async (event) => {
         let transformStats: TransformStats | undefined;
 
         if (hasActiveTimeline(pipeline.timeline)) {
-          sendProgress(msg.id, { kind: "phase", label: "正在调整时间轴…" });
-          const res = await runAdOffset(current, pipeline.timeline!);
+          const res = await withProgress(
+            msg.id,
+            "正在调整时间轴",
+            () => runTimeline(current, pipeline.timeline!),
+            currentRecordCount,
+          );
           current = res.bundle;
           if (res.report) {
             timelineStats = {
               inputCount: res.report.inputCount,
               keptCount: res.report.keptCount,
               droppedCount: res.report.droppedCount,
+              clampedCount: res.report.clampedCount,
             };
             currentRecordCount = res.report.keptCount;
           }
@@ -496,6 +506,16 @@ ctx.onmessage = async (event) => {
       }
     }
   } catch (e) {
-    ctx.postMessage({ id: msg.id, ok: false, error: formatDanAnyError(e) });
+    const lossyAdapterId = isLossyReimportError(e) ? lossyRetryAdapterId : undefined;
+    const acceptsOptions = lossyAdapterId &&
+      BY_ID.get(lossyAdapterId)?.importOptions.schema === "dan_any.v3.AdapterImportOptions";
+    ctx.postMessage({
+      id: msg.id,
+      ok: false,
+      error: lossyAdapterId && !acceptsOptions
+        ? "此文件含有损标记；当前格式的适配器不支持有损重导入。"
+        : formatDanAnyError(e),
+      lossyAdapterId: acceptsOptions ? lossyAdapterId : undefined,
+    });
   }
 };

@@ -16,7 +16,7 @@ function contentText(record: v3.DanmakuBundle["records"][number]): string {
   if (body.case === "text") return body.value;
   if (body.case === "richText") {
     return body.value.blocks
-      .map((block) => (block.block.case === "text" ? block.block.value : "[图片]"))
+      .map((block) => (block.block.case === "text" ? block.block.value : ""))
       .join("");
   }
   if (body.case === "native") return "[高级弹幕]";
@@ -38,6 +38,7 @@ export function danmakuBundleToCsv(bundle: v3.DanmakuBundle): string {
   const lines = ["\uFEFFid,position_ms,placement,text,font_size,color_argb,send_time,author,platform,adapter_id,digest,weight"];
   for (const r of bundle.records) {
     const origin = originByRecord.get(r.id);
+    const meta = origin ? bundle.originMetas[origin.metaIndex] : undefined;
     const weight = weightByRecord.get(r.id);
     lines.push(
       [
@@ -49,8 +50,8 @@ export function danmakuBundleToCsv(bundle: v3.DanmakuBundle): string {
         r.data?.appearance?.font?.colorArgb ?? "",
         r.data?.sendTime?.seconds != null ? String(r.data.sendTime.seconds) : "",
         r.data?.author?.id?.id ?? "",
-        origin?.platform ?? "",
-        origin?.adapterId ?? "",
+        meta?.platform ?? "",
+        meta?.adapterId ?? "",
         hex(r.contentDigest?.value),
         weight ?? "",
       ]

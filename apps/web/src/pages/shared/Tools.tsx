@@ -18,6 +18,7 @@ import { ToolsExportCard, type ExportSubmitPayload } from "../../components/Tool
 import { ADAPTERS, BY_ID, INPUT_ACCEPT, specLabel } from "../../lib/danany-catalog.ts";
 import {
   danAnyWorker,
+  LossyReimportError,
   type BundleSummary,
   type DanAnyProgress,
   type ProcessPipelineOptions,
@@ -50,6 +51,7 @@ interface Loaded {
   bundleId?: string;
   summary?: BundleSummary;
   error?: string;
+  lossyRetryAdapterId?: string;
   loading: boolean;
   importConfig?: ImportConfigDraft;
   walFileName?: string;
@@ -321,7 +323,16 @@ export default function Tools() {
             : x,
         );
       } catch (e) {
-        current = current.map((x) => (x.key === item.key ? { ...x, error: (e as Error).message, loading: false } : x));
+        current = current.map((x) =>
+          x.key === item.key
+            ? {
+                ...x,
+                error: (e as Error).message,
+                lossyRetryAdapterId: e instanceof LossyReimportError ? e.adapterId : undefined,
+                loading: false,
+              }
+            : x,
+        );
         toast.error(`${item.name}: ${(e as Error).message}`);
       }
       setFiles(current);
@@ -336,7 +347,12 @@ export default function Tools() {
     endBlocking();
   };
 
-  const reimport = async (item: Loaded, adapterId: string, overrideConfig?: ImportConfigDraft) => {
+  const reimport = async (
+    item: Loaded,
+    adapterId: string,
+    overrideConfig?: ImportConfigDraft,
+    allowLossyReimport = false,
+  ) => {
     const previousBundleId = item.bundleId;
     const sameCapKind = importCapabilityOf(item.adapterId).kind === importCapabilityOf(adapterId).kind;
     const nextConfig = overrideConfig !== undefined ? overrideConfig : sameCapKind ? item.importConfig : undefined;
@@ -344,13 +360,15 @@ export default function Tools() {
     patch(item.key, {
       loading: true,
       error: undefined,
+      lossyRetryAdapterId: undefined,
       importConfig: nextConfig,
       walFileName: nextWalName,
     });
     const token = ++generation.current;
     startBlocking("正在重新导入…");
     try {
-      const r = await danAnyWorker.importFile(item.file, adapterId, onProgress, nextConfig);
+      const config = allowLossyReimport ? { ...nextConfig, allowLossyReimport: true } : nextConfig;
+      const r = await danAnyWorker.importFile(item.file, adapterId, onProgress, config);
       const next = files.map((x) =>
         x.key === item.key
           ? {
@@ -362,6 +380,7 @@ export default function Tools() {
               walFileName: nextWalName,
               loading: false,
               error: undefined,
+              lossyRetryAdapterId: undefined,
             }
           : x,
       );
@@ -370,7 +389,11 @@ export default function Tools() {
       if (token !== generation.current) return;
       await rebuild(next);
     } catch (e) {
-      patch(item.key, { error: (e as Error).message, loading: false });
+      patch(item.key, {
+        error: (e as Error).message,
+        lossyRetryAdapterId: e instanceof LossyReimportError ? e.adapterId : undefined,
+        loading: false,
+      });
       toast.error(`${item.name}: ${(e as Error).message}`);
     } finally {
       endBlocking();
@@ -598,6 +621,7 @@ export default function Tools() {
             {files.map((f) => {
               const w = f.summary?.weight;
               const importCap = importCapabilityOf(f.adapterId);
+              const lossyRetryAdapterId = f.lossyRetryAdapterId;
               const configured = hasActiveImportConfig(f.adapterId, f.importConfig);
               return (
                 <Card key={f.key} className={cn(f.error && "border-destructive/40")}>
@@ -633,6 +657,16 @@ export default function Tools() {
                       </div>
                       {!f.loading && (
                         <>
+                          {lossyRetryAdapterId && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              title="只允许本次导入，无法恢复有损转换中丢失的数据"
+                              onClick={() => void reimport(f, lossyRetryAdapterId, undefined, true)}
+                            >
+                              仍然导入（有损）
+                            </Button>
+                          )}
                           {importCap.kind !== "none" && (
                             <Button
                               size="sm"
@@ -662,7 +696,7 @@ export default function Tools() {
                         {importCap.kind === "media_id" && (
                           <Field
                             label={importCap.mediaIdLabel ?? "媒体 ID"}
-                            description="注入到 OriginRecord.source_media，往返导出时可保留来源媒体标识"
+                            description="注入到 OriginMeta.source_media，往返导出时可保留来源媒体标识"
                           >
                             <Input
                               placeholder={importCap.mediaIdPlaceholder}
@@ -1069,6 +1103,7 @@ export default function Tools() {
                               effectiveTimeline.offsetMs !== 0 && `偏移 ${effectiveTimeline.offsetMs > 0 ? "+" : ""}${(effectiveTimeline.offsetMs / 1000).toFixed(1)}s`,
                               Math.abs(effectiveTimeline.scaleRatio - 1) > 1e-6 && `倍率 ${effectiveTimeline.scaleRatio}x`,
                               effectiveTimeline.sourceDurationMs && effectiveTimeline.targetDurationMs && "按时长缩放",
+                              (effectiveTimeline.clipStartMs !== undefined || effectiveTimeline.clipEndMs !== undefined) && "区间裁剪",
                             ].filter(Boolean).join(" · ")
                           : "未启用"}
                       </span>
@@ -1090,7 +1125,7 @@ export default function Tools() {
                           ))}
                         </div>
                         <div className="grid gap-3 md:grid-cols-2">
-                          <Field label="时间轴偏移 (ms)" description="负数前移并丢弃落入 0 秒前的广告段弹幕，正数延后">
+                          <Field label="时间轴偏移 (ms)" description="负数前移，正数延后">
                             <Input
                               type="number"
                               step={1000}
@@ -1134,6 +1169,40 @@ export default function Tools() {
                                 setTimeline((t) => ({ ...t, targetDurationMs: v }));
                               }}
                             />
+                          </Field>
+                        </div>
+                        <div className="grid gap-3 md:grid-cols-2">
+                          {([
+                            ["clipStartMs", "裁剪起点 (ms，可选)", "留空从 0 开始"],
+                            ["clipEndMs", "裁剪终点 (ms，可选)", "留空不限终点"],
+                          ] as const).map(([key, label, placeholder]) => (
+                            <Field key={key} label={label} description="按调整前的时间筛选，包含边界">
+                              <Input
+                                type="number"
+                                min={0}
+                                max={0xffffffff}
+                                placeholder={placeholder}
+                                value={timeline[key] ?? ""}
+                                onChange={(e) => {
+                                  const value = e.target.valueAsNumber;
+                                  setTimeline((t) => ({
+                                    ...t,
+                                    [key]: Number.isFinite(value) ? Math.min(0xffffffff, Math.max(0, Math.trunc(value))) : undefined,
+                                  }));
+                                }}
+                              />
+                            </Field>
+                          ))}
+                          <Field label="负时间处理" description="应用偏移和缩放后，如何处理早于 0 秒的弹幕">
+                            <Select value={timeline.negativePolicy} onValueChange={(v) =>
+                              setTimeline((t) => ({ ...t, negativePolicy: v === "clamp" ? "clamp" : "drop" }))
+                            }>
+                              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="drop">丢弃</SelectItem>
+                                <SelectItem value="clamp">保留并归零</SelectItem>
+                              </SelectContent>
+                            </Select>
                           </Field>
                         </div>
                         <Field
@@ -1358,7 +1427,8 @@ export default function Tools() {
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2 text-muted-foreground">
                           <span className="font-medium text-foreground">时间轴调整</span>
                           <span>保留 {fmtNum(processStats.timeline.keptCount)} 条</span>
-                          <span>负时间丢弃 {fmtNum(processStats.timeline.droppedCount)} 条</span>
+                          <span>丢弃 {fmtNum(processStats.timeline.droppedCount)} 条</span>
+                          <span>归零 {fmtNum(processStats.timeline.clampedCount)} 条</span>
                         </div>
                       )}
 

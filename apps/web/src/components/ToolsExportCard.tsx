@@ -34,6 +34,7 @@ import {
 import { fmtNum } from "../lib/format.ts";
 import { OUTPUT_ADAPTERS } from "../lib/danany-catalog.ts";
 import {
+  assLayoutOptions,
   DEFAULT_ASS_CONFIG,
   exportCapabilityOf,
   type AssConfigDraft,
@@ -135,7 +136,7 @@ const ASS_SCENE_PRESETS: { label: string; patch: Partial<AssConfigDraft> }[] = [
 const EMBED_MODES: { value: ExportEmbedModeValue; title: string; desc: string; tag?: string }[] = [
   { value: "embed", title: "内嵌保真", desc: "跨平台导出内嵌还原载荷，支持无损重导", tag: "默认" },
   { value: "lossy", title: "有损精简", desc: "体积更小并标记 lossy，不支持无损还原" },
-  { value: "none", title: "纯净原生", desc: "无任何 dan-any 标记，第三方播放器兼容性最佳" },
+  { value: "none", title: "纯净原生", desc: "不嵌入还原载荷；有损时仍可能写入独立标记" },
 ];
 
 function isDefaultAss(cfg: AssConfigDraft): boolean {
@@ -146,14 +147,24 @@ function isDefaultAss(cfg: AssConfigDraft): boolean {
 
 function AssLayoutPreview({ config }: { config: AssConfigDraft }) {
   const aspect = Math.max(0.5, Math.min(2.4, config.playResX / Math.max(1, config.playResY)));
-  const reservePct = Math.min(45, (config.bottomReservePx / Math.max(1, config.playResY)) * 100);
-  const scrollPct = Math.min(100 - reservePct, Math.max(10, config.scrollArea * 100));
+  const { scrollArea, topArea, bottomIgnoreReserve, referenceHeight } = assLayoutOptions(config);
+  const height = Math.max(1, Math.trunc(config.playResY));
+  const scale = referenceHeight ? height / referenceHeight : 1;
+  const reservePx = Math.round(Math.max(0, Math.trunc(config.bottomReservePx)) * scale);
+  const fontPx = Math.max(1, Math.round(Math.trunc(config.baseFontSize) * scale));
+  const reservePct = Math.min(100, (reservePx / height) * 100);
+  const usableHeight = height - reservePx - Math.round(config.lineGap * scale);
+  const areaPct = (ratio: number) => Math.max(0, (Math.min(usableHeight, Math.round(height * ratio)) / height) * 100);
+  const scrollPct = areaPct(scrollArea);
+  const topPct = areaPct(topArea ?? scrollArea);
+  const outline = config.outline * scale;
+  const shadow = config.shadow * scale;
   const alpha = Math.max(0.08, config.opacity / 100);
   const strokeShadow =
-    config.outline > 0
-      ? `0 0 ${Math.min(4, config.outline)}px rgba(0,0,0,0.95), 0 ${Math.min(3, config.shadow)}px ${Math.min(4, config.shadow + 1)}px rgba(0,0,0,0.75)`
-      : config.shadow > 0
-        ? `1px 1px ${Math.min(4, config.shadow)}px rgba(0,0,0,0.85)`
+    outline > 0
+      ? `0 0 ${Math.min(4, outline)}px rgba(0,0,0,0.95), 0 ${Math.min(3, shadow)}px ${Math.min(4, shadow + 1)}px rgba(0,0,0,0.75)`
+      : shadow > 0
+        ? `1px 1px ${Math.min(4, shadow)}px rgba(0,0,0,0.85)`
         : "none";
 
   return (
@@ -185,24 +196,36 @@ function AssLayoutPreview({ config }: { config: AssConfigDraft }) {
             {scrollPct >= 30 && <div className="truncate text-left text-sky-200">这段演出太神了！！</div>}
           </div>
           <span className="absolute right-1 bottom-0.5 rounded bg-zinc-950/75 px-1 text-[9px] text-sky-300">
-            滚动区 {Math.round(config.scrollArea * 100)}%
+            滚动区 {Math.round(scrollPct)}%
           </span>
         </div>
 
         {reservePct > 0 && (
           <div
             className="absolute inset-x-0 bottom-0 flex items-center justify-center border-t border-dashed border-amber-400/60 bg-amber-500/15 transition-all"
-            style={{ height: `${Math.max(12, reservePct)}%` }}
+            style={{ height: `${reservePct}%` }}
           >
-            <span className="text-[9px] text-amber-200">字幕预留 {config.bottomReservePx}px</span>
+            <span className="text-[9px] text-amber-200">字幕预留 {reservePx}px</span>
           </div>
         )}
+        <div
+          className="absolute left-0 w-1/2 border-t border-dashed border-emerald-400/80"
+          style={{ top: `${topPct}%` }}
+        />
+        <div
+          className="absolute right-0 w-1/2 border-b border-dashed border-violet-400/80"
+          style={{ bottom: `${bottomIgnoreReserve ? 0 : reservePct}%` }}
+        />
       </div>
 
+      <div className="flex flex-wrap gap-x-3 text-[11px] text-muted-foreground">
+        <span><span className="text-emerald-500">●</span> 顶部区 {Math.round(topPct)}%</span>
+        <span><span className="text-violet-500">●</span> 底部固定{bottomIgnoreReserve ? "（忽略字幕预留）" : ""}</span>
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
         <span className="truncate">{config.fontName || DEFAULT_ASS_CONFIG.fontName}</span>
         <span className="tabular">
-          {config.baseFontSize}px · {config.opacity}% · {(config.scrollTimeMs / 1000).toFixed(1)}s
+          {fontPx}px · {config.opacity}% · {(config.scrollTimeMs / 1000).toFixed(1)}s
         </span>
       </div>
     </div>
@@ -469,13 +492,42 @@ export function ToolsExportCard({
                     </div>
                   </Field>
 
-                  <Field label="底部字幕预留 (px)" description="同时约束滚动与底部固定弹幕安全区">
+                  <Field label="底部字幕预留 (px)" description="约束滚动和顶部弹幕；底部固定弹幕可单独忽略">
                     <Input
                       type="number"
                       min={0}
                       step={10}
                       value={assConfig.bottomReservePx}
                       onChange={(e) => setAssConfig((c) => ({ ...c, bottomReservePx: Math.max(0, +e.target.value || 0) }))}
+                    />
+                  </Field>
+                  <Field label="顶部固定区域 (%)" description="留空则跟随滚动区，仍受字幕预留限制">
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={assConfig.topArea == null ? "" : Math.round(assConfig.topArea * 100)}
+                      onChange={(e) => {
+                        const value = e.target.valueAsNumber;
+                        setAssConfig((c) => ({ ...c, topArea: Number.isFinite(value) ? Math.min(100, Math.max(1, value)) / 100 : undefined }));
+                      }}
+                    />
+                  </Field>
+                  <Field label="基准画布高度 (px)" description="留空不缩放；否则按当前画布高度与基准高度的比例缩放字号、描边、行距和预留">
+                    <Input
+                      type="number"
+                      min={1}
+                      value={assConfig.referenceHeight ?? ""}
+                      onChange={(e) => {
+                        const value = e.target.valueAsNumber;
+                        setAssConfig((c) => ({ ...c, referenceHeight: Number.isFinite(value) ? Math.max(1, Math.trunc(value)) : undefined }));
+                      }}
+                    />
+                  </Field>
+                  <Field label="底部固定弹幕忽略字幕预留">
+                    <Switch
+                      checked={assConfig.bottomIgnoreReserve}
+                      onCheckedChange={(v) => setAssConfig((c) => ({ ...c, bottomIgnoreReserve: v }))}
                     />
                   </Field>
                 </div>

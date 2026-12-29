@@ -119,3 +119,10 @@ export function formatDanAnyError(err: unknown): string {
   }
   return err instanceof Error ? err.message : String(err);
 }
+
+export function isLossyReimportError(err: unknown): boolean {
+  return (
+    err instanceof DanAnyError &&
+    /LossyReimportRejected|corrupted dan-any lossy export marker|有损转换产物不允许反向还原/.test(err.message)
+  );
+}

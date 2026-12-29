@@ -1,6 +1,7 @@
 import {
   create,
   fromBinary,
+  timeline,
   toBinary,
   transform,
   v3,
@@ -11,10 +12,6 @@ import {
   DetaoluConfigSchema,
   DetaoluReportSchema,
 } from "@ani-uni/dan-any/gen/dan_any/v3/detaolu_pb.js";
-import {
-  AdOffsetConfigSchema,
-  AdOffsetReportSchema,
-} from "@ani-uni/dan-any/gen/dan_any/v3/ad_offset_pb.js";
 import { WeightFormulaReportSchema } from "@ani-uni/dan-any/gen/dan_any/v3/weight_formula_pb.js";
 import {
   ContentStatsConfigSchema,
@@ -72,12 +69,16 @@ export interface TimelineOptions {
   scaleRatio: number;
   sourceDurationMs?: number;
   targetDurationMs?: number;
+  clipStartMs?: number;
+  clipEndMs?: number;
+  negativePolicy: "drop" | "clamp";
   applyPlatforms: string[];
 }
 
 export const DEFAULT_TIMELINE: TimelineOptions = {
   offsetMs: 0,
   scaleRatio: 1,
+  negativePolicy: "drop",
   applyPlatforms: [],
 };
 
@@ -109,6 +110,7 @@ export const DEFAULT_TRANSFORM: TransformOptions = {
 
 export function hasActiveTimeline(options?: TimelineOptions): boolean {
   if (!options) return false;
+  if (options.clipStartMs !== undefined || options.clipEndMs !== undefined) return true;
   if (Number.isFinite(options.offsetMs) && Math.trunc(options.offsetMs) !== 0) return true;
   if (Number.isFinite(options.scaleRatio) && options.scaleRatio > 0 && Math.abs(options.scaleRatio - 1) > 1e-6) {
     return true;
@@ -234,7 +236,7 @@ export function parseDetaoluReport(bytes: Uint8Array | undefined) {
   return bytes ? fromBinary(DetaoluReportSchema, bytes) : undefined;
 }
 
-export async function runAdOffset(
+export async function runTimeline(
   bundle: BundleInput,
   options: TimelineOptions,
   onProgress?: (p: PluginProgress) => void,
@@ -248,24 +250,29 @@ export async function runAdOffset(
     Number.isFinite(options.scaleRatio) &&
     options.scaleRatio > 0 &&
     Math.abs(options.scaleRatio - 1) > 1e-6;
-  const config = create(AdOffsetConfigSchema, {
+  const config = create(timeline.TimelineConfigSchema, {
     applyPlatforms: options.applyPlatforms.map((s) => s.trim()).filter(Boolean),
-    // 显式写入 offsetMs 以始终走 apply_timeline_transform（空 applyPlatforms 时作用于全部平台）.
     offsetMs: BigInt(Math.trunc(options.offsetMs || 0)),
     scaleRatio: hasScale ? options.scaleRatio : undefined,
     sourceDurationMs: !hasScale && hasDurationRatio ? BigInt(Math.trunc(options.sourceDurationMs!)) : undefined,
     targetDurationMs: !hasScale && hasDurationRatio ? BigInt(Math.trunc(options.targetDurationMs!)) : undefined,
+    clipStartMs: options.clipStartMs,
+    clipEndMs: options.clipEndMs,
+    negativePolicy:
+      options.negativePolicy === "clamp"
+        ? timeline.TimelineNegativePolicy.TIMELINE_NEGATIVE_CLAMP_ZERO
+        : timeline.TimelineNegativePolicy.TIMELINE_NEGATIVE_DROP,
   });
   const response = (await getClientAsync()).plugin(
-    "dan_any.plugin.ad-offset",
+    "dan_any.plugin.timeline",
     "apply",
-    toBinary(AdOffsetConfigSchema, config),
+    toBinary(timeline.TimelineConfigSchema, config),
     bundlePayload(bundle),
     pluginOptions(onProgress),
   );
   return {
     bundle: response.outputBundle,
-    report: response.report.length ? fromBinary(AdOffsetReportSchema, response.report) : undefined,
+    report: response.report.length ? fromBinary(timeline.TimelineReportSchema, response.report) : undefined,
   };
 }
 
