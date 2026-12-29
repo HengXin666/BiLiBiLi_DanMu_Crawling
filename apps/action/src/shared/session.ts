@@ -14,7 +14,7 @@ import {
   type Danmaku,
   type TvToken,
 } from "@bdc/core";
-import { DM_COLS, openDb } from "../../../server/src/store/db.ts";
+import { DM_COLS, exportPublicDanuni, openDb } from "../../../server/src/store/db.ts";
 import { mask, summary } from "../gh.ts";
 import { OUT_DIR, decrypt, encrypt, saveState, updateJob, type Item, type State } from "./state.ts";
 
@@ -159,10 +159,10 @@ export function totals(db: DB, items: Item[]) {
   );
 }
 
-/** 结果目录: 每个分P 一个 XML (含权重) + summary.json */
-export function pack(st: State, db: DB): boolean {
-  rmSync(OUT_DIR, { recursive: true, force: true });
-  mkdirSync(OUT_DIR, { recursive: true });
+/** 结果目录: 每个分P 一个 XML (含权重)、一个 DanUni v3 bundle + summary.json */
+export async function pack(st: State, db: DB, outDir = OUT_DIR): Promise<boolean> {
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
   const items: unknown[] = [];
   for (const it of st.items) {
     const rows = db
@@ -174,19 +174,24 @@ export function pack(st: State, db: DB): boolean {
       .replace(/[\\/:*?"<>|]/g, "_")
       .slice(0, 80);
     writeFileSync(
-      join(OUT_DIR, `${name}.${it.cid}.xml`),
+      join(outDir, `${name}.${it.cid}.xml`),
       [...xmlChunks(it.cid, rows, { includeWeight: true, maxlimit: rows.length })].join(""),
     );
+    try {
+      writeFileSync(join(outDir, `${name}.${it.cid}.binpb`), await exportPublicDanuni(db, it.cid));
+    } catch (error) {
+      console.warn(`[${it.cid}] DanUni v3 导出失败，将保留 XML 结果: ${String(error)}`);
+    }
     items.push({ cid: it.cid, bvid: it.bvid, title: it.title, ...itemCounts(db, it) });
   }
   if (!items.length) return false;
   writeFileSync(
-    join(OUT_DIR, "summary.json"),
+    join(outDir, "summary.json"),
     JSON.stringify({ id: st.id, title: st.title, generatedAt: new Date().toISOString(), items }, null, 2),
   );
   writeFileSync(
-    join(OUT_DIR, "README.txt"),
-    'B站弹幕抓取结果\n\n*.xml 是 B 站标准弹幕格式, 可以拖进支持弹幕的播放器, 或导入弹幕守护的「弹幕工具」页面.\n每条 <d p="..."> 的第 9 个字段是屏蔽权重.\n',
+    join(outDir, "README.txt"),
+    'B站弹幕抓取结果\n\n*.binpb 是 DanUni v3 公开弹幕归档，可直接导入弹幕守护的「弹幕工具」页面。\n*.xml 是 B 站标准弹幕格式，可以拖进支持弹幕的播放器，或导入「弹幕工具」。\n每条 <d p="..."> 的第 9 个字段是屏蔽权重。\n',
   );
   st.lastResultAt = Date.now();
   return true;

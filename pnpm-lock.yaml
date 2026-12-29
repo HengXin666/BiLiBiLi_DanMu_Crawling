@@ -102,6 +102,10 @@ importers:
         version: 7.3.8(@types/node@24.19.4)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)
 
   packages/core:
+    dependencies:
+      '@ani-uni/dan-any':
+        specifier: ^3.6.7
+        version: 3.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.7.0

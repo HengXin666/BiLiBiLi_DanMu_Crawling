@@ -48,15 +48,19 @@ export async function run() {
   saveState(st);
   const db = openDb(join(STATE_DIR, "bdc.sqlite"));
   const store = new SqliteStore(db);
-  const finish = (status: State["status"], message: string, finished = true) => {
+  const finish = async (status: State["status"], message: string, finished = true) => {
     st!.status = status;
     st!.message = message;
     saveState(st!);
     setOutput("finished", String(finished));
-    setOutput("has_results", String(pack(st!, db)));
-    db.close();
+    try {
+      setOutput("has_results", String(await pack(st!, db)));
+    } finally {
+      db.close();
+    }
   };
   try {
+    await store.migrateBundles();
     const needHistory = st.request.mode !== "monitor";
     st.status = "login";
     saveState(st);

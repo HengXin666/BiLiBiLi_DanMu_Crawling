@@ -22,6 +22,7 @@ import * as history from "./history.ts";
 import * as monitor from "./monitor.ts";
 import * as stats from "./stats.ts";
 import * as tasks from "./tasks.ts";
+import { creatorView, type CreatorTaskState } from "./creator.ts";
 
 export interface Settings {
   interval: [number, number];
@@ -65,6 +66,7 @@ export interface TaskRow {
   ratio: number;
   bili_count: number | null;
   special: string | null;
+  creator: string | null;
   sort: number;
   created_at: number;
   updated_at: number;
@@ -93,6 +95,7 @@ export interface TaskView {
   maxCtime: number | null;
   running: "history" | "round" | null;
   queued: boolean;
+  creator: CreatorTaskState | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -103,6 +106,7 @@ export class Engine {
   readonly store: SqliteStore;
   settings: Settings;
   running = new Map<string, { kind: "history" | "round"; abort: AbortController }>();
+  creatorRunning = new Map<string, AbortController>();
   queue: string[] = [];
   /** 实时监听的到期表 (taskId → unix 秒), 由调度循环统一执行, 不再每个任务一个定时器 */
   due = new Map<string, number>();
@@ -266,6 +270,7 @@ export class Engine {
       maxCtime: s.max_ctime ?? null,
       running: run?.kind ?? null,
       queued: this.queue.includes(r.id),
+      creator: creatorView(r),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     };

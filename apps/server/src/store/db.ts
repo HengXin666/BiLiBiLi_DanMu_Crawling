@@ -1,15 +1,21 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   isAdvanced,
   isProtected,
+  BiliError,
+  Source,
+  type BiliBatch,
   type Danmaku,
-  type DanmakuStore,
+  type CreatorDanmakuStore,
+  type CreatorPage,
+  type CreatorScope,
   type IngestResult,
   type MissingResult,
-  type Source,
 } from "@bdc/core";
+import { importBiliBatch, importCreatorPage, importLegacyRows, mergeDanuniBundles } from "@bdc/core/danuni";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -39,6 +45,14 @@ CREATE TABLE IF NOT EXISTS danmaku(
 CREATE INDEX IF NOT EXISTS idx_dm_ctime ON danmaku(cid, ctime);
 CREATE INDEX IF NOT EXISTS idx_dm_rt ON danmaku(cid, progress) WHERE rt_seen IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_dm_missing ON danmaku(cid, missing_since) WHERE missing_since IS NOT NULL;
+CREATE TABLE IF NOT EXISTS danmaku_bundles(
+  cid INTEGER NOT NULL, observation TEXT NOT NULL, channel TEXT NOT NULL, provenance TEXT NOT NULL,
+  seen_at INTEGER NOT NULL, record_count INTEGER NOT NULL, binpb BLOB NOT NULL,
+  PRIMARY KEY(cid, observation)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS private_creator_bundles(
+  cid INTEGER NOT NULL, aid INTEGER NOT NULL, account_id TEXT NOT NULL, observation TEXT NOT NULL,
+  page INTEGER NOT NULL, seen_at INTEGER NOT NULL, record_count INTEGER NOT NULL, binpb BLOB NOT NULL,
+  PRIMARY KEY(cid, aid, account_id, observation)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS subscriptions(
   id TEXT PRIMARY KEY, target TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, group_id TEXT, opts TEXT NOT NULL,
   known TEXT NOT NULL DEFAULT '{}', interval INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, account TEXT,
@@ -67,6 +81,8 @@ export function openDb(path: string): DatabaseSync {
   if (!cols.has("rt_lp")) db.exec("ALTER TABLE danmaku ADD COLUMN rt_lp REAL NOT NULL DEFAULT 0");
   const acols = new Set((db.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((c) => c.name));
   if (!acols.has("tv")) db.exec("ALTER TABLE accounts ADD COLUMN tv TEXT");
+  const tcols = new Set((db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name));
+  if (!tcols.has("creator")) db.exec("ALTER TABLE tasks ADD COLUMN creator TEXT");
   return db;
 }
 
@@ -82,9 +98,19 @@ export function tx<T>(db: DatabaseSync, fn: () => T): T {
   }
 }
 
+export async function exportPublicDanuni(db: DB, cid: number): Promise<Uint8Array> {
+  const rows = db.prepare("SELECT binpb FROM danmaku_bundles WHERE cid=? ORDER BY seen_at, observation").all(cid) as {
+    binpb: Uint8Array;
+  }[];
+  if (rows.length === 1) return rows[0].binpb;
+  return mergeDanuniBundles(rows.map(({ binpb }) => binpb));
+}
+
 /** SQLite 实现的弹幕存储 (同一 cid 的多个任务共享一份弹幕) */
-export class SqliteStore implements DanmakuStore {
+export class SqliteStore implements CreatorDanmakuStore {
   private ins: StatementSync;
+  private bundleExists: StatementSync;
+  private insertBundle: StatementSync;
   private bump: StatementSync;
   private latest: StatementSync;
   private seen: StatementSync;
@@ -94,6 +120,10 @@ export class SqliteStore implements DanmakuStore {
   private missOnce: StatementSync;
   private bumpMissing: StatementSync;
   constructor(private db: DatabaseSync) {
+    this.bundleExists = db.prepare("SELECT 1 FROM danmaku_bundles WHERE cid=? AND observation=?");
+    this.insertBundle = db.prepare(
+      "INSERT OR IGNORE INTO danmaku_bundles(cid,observation,channel,provenance,seen_at,record_count,binpb) VALUES(?,?,?,?,?,?,?)",
+    );
     this.ins =
       db.prepare(`INSERT OR IGNORE INTO danmaku(cid,id,progress,mode,fontsize,color,mid_hash,content,ctime,weight,action,pool,attr,animation,colorful,source,first_seen)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
@@ -116,9 +146,27 @@ export class SqliteStore implements DanmakuStore {
     this.bumpMissing = db.prepare(`UPDATE cids SET deleted=deleted+?, evicted=evicted+? WHERE cid=?`);
   }
 
-  ingest(cid: number, elems: Danmaku[], source: Source, seenAt: number): IngestResult {
-    if (!elems.length) return { added: 0, advanced: 0 };
+  async ingest(
+    cid: number,
+    elems: Danmaku[],
+    source: Source,
+    seenAt: number,
+    batch?: BiliBatch,
+  ): Promise<IngestResult> {
+    const { bytes, signal } = batch ?? {};
+    if (signal?.aborted) throw new BiliError("aborted", "已取消");
+    if (!bytes?.length && !elems.length) return { added: 0, advanced: 0 };
+    const location = batch && batchLocation(batch);
+    const provenance = JSON.stringify(location ?? { source });
+    const observation = createHash("sha256")
+      .update(provenance)
+      .update(bytes ?? JSON.stringify(elems))
+      .digest("hex");
+    if (this.bundleExists.get(cid, observation)) return { added: 0, advanced: 0 };
+    const binpb = location && bytes ? await importBiliBatch(cid, location, bytes) : await importLegacyRows(cid, elems);
+    if (signal?.aborted) throw new BiliError("aborted", "已取消");
     return tx(this.db, () => {
+      this.insertBundle.run(cid, observation, batch?.channel ?? "legacy", provenance, seenAt, elems.length, binpb);
       let added = 0,
         advanced = 0,
         mn = Infinity,
@@ -152,6 +200,62 @@ export class SqliteStore implements DanmakuStore {
       }
       if (added) this.bump.run(cid, added, advanced, mn, mx);
       return { added, advanced };
+    });
+  }
+
+  async migrateBundles() {
+    const key = "danuniRowsMigrated";
+    if (this.db.prepare("SELECT 1 FROM settings WHERE key=?").get(key)) return;
+    const cids = this.db.prepare("SELECT DISTINCT cid FROM danmaku ORDER BY cid").all() as { cid: number }[];
+    const first = this.db.prepare(`SELECT ${DM_PAYLOAD_COLS} FROM danmaku WHERE cid=? ORDER BY id LIMIT 500`);
+    const next = this.db.prepare(`SELECT ${DM_PAYLOAD_COLS} FROM danmaku WHERE cid=? AND id>? ORDER BY id LIMIT 500`);
+    for (const { cid } of cids) {
+      let rows = first.all(cid) as unknown as Danmaku[];
+      while (rows.length) {
+        await this.ingest(cid, rows, Source.Import, Math.floor(Date.now() / 1000));
+        rows = next.all(cid, rows.at(-1)!.id) as unknown as Danmaku[];
+      }
+    }
+    this.db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'true')").run(key);
+  }
+
+  async ingestCreator(scope: CreatorScope, page: CreatorPage, seenAt: number, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (!page.records.length) return;
+    const { cid, aid, accountId } = scope;
+    const key = createHash("sha256")
+      .update(JSON.stringify([page.page, page.records]))
+      .digest("hex");
+    if (
+      this.db
+        .prepare("SELECT 1 FROM private_creator_bundles WHERE cid=? AND aid=? AND account_id=? AND observation=?")
+        .get(cid, aid, accountId, key)
+    )
+      return;
+    const binpb = await importCreatorPage(scope, page);
+    signal?.throwIfAborted();
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO private_creator_bundles(cid,aid,account_id,observation,page,seen_at,record_count,binpb) VALUES(?,?,?,?,?,?,?,?)",
+      )
+      .run(cid, aid, accountId, key, page.page, seenAt, page.records.length, binpb);
+  }
+
+  creatorBundles({ cid, aid, accountId }: CreatorScope): Uint8Array[] {
+    const rows = this.db
+      .prepare(
+        "SELECT binpb FROM private_creator_bundles WHERE cid=? AND aid=? AND account_id=? ORDER BY seen_at DESC, page, observation",
+      )
+      .all(cid, aid, accountId) as { binpb: Uint8Array }[];
+    return rows.map(({ binpb }) => binpb);
+  }
+
+  purge(cid: number) {
+    tx(this.db, () => {
+      this.db.prepare("DELETE FROM private_creator_bundles WHERE cid=?").run(cid);
+      this.db.prepare("DELETE FROM danmaku_bundles WHERE cid=?").run(cid);
+      this.db.prepare("DELETE FROM danmaku WHERE cid=?").run(cid);
+      this.db.prepare("DELETE FROM cids WHERE cid=?").run(cid);
     });
   }
 
@@ -238,6 +342,10 @@ export class SqliteStore implements DanmakuStore {
   }
 }
 
+function batchLocation({ bytes: _bytes, signal: _signal, ...location }: BiliBatch) {
+  return location;
+}
+
 /** 累计 "仍存在却一直没被返回" 的概率低于 1e-5 才判定消失 */
 const LOG_CONFIRM = Math.log(1e-5);
 /** 即使返回率很高, "全量" 响应也会偶尔漏掉个别弹幕, 所以至少连续缺席这么多轮 */
@@ -264,8 +372,9 @@ export interface DmRow {
   missingKind: number | null;
 }
 
-export const DM_COLS = `id, progress, mode, fontsize, color, mid_hash AS midHash, content, ctime, weight, COALESCE(action,'') AS action, pool, attr,
-  animation, colorful, source, first_seen AS firstSeen, missing_since AS missingSince, missing_kind AS missingKind, missing_cause AS missingCause`;
+const DM_PAYLOAD_COLS = `id, progress, mode, fontsize, color, mid_hash AS midHash, content, ctime, weight, COALESCE(action,'') AS action, pool, attr,
+  animation, colorful`;
+export const DM_COLS = `${DM_PAYLOAD_COLS}, source, first_seen AS firstSeen, missing_since AS missingSince, missing_kind AS missingKind, missing_cause AS missingCause`;
 
 /** 文本切成 2 字片段 (去掉空白和标点), 用来找 "被一起删掉的弹幕共有的词" */
 export function bigrams(s: string): Set<string> {

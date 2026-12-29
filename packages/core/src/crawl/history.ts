@@ -77,8 +77,8 @@ export async function runHistory(ctx: HistoryContext): Promise<HistoryState> {
         added = 0,
         advanced = 0;
       for (const url of view.specialDms) {
-        const list = await client.special(url, ctx.signal);
-        const r = await store.ingest(cid, list, Source.Bas, nowSec());
+        const { records: list, batch } = await client.special(url, ctx.signal);
+        const r = await store.ingest(cid, list, Source.Bas, nowSec(), batch);
         fetched += list.length;
         added += r.added;
         advanced += r.advanced;
@@ -98,13 +98,13 @@ export async function runHistory(ctx: HistoryContext): Promise<HistoryState> {
     for (;;) {
       if (ctx.signal?.aborted) throw new BiliError("aborted", "已暂停");
       const date: string = s.cursor!;
-      const list = await client.history(cid, date, ctx.signal);
+      const { records: list, batch } = await client.history(cid, date, ctx.signal);
       s.requests++;
+      const r = await store.ingest(cid, list, Source.History, nowSec(), batch);
       if (list.length === 0) {
         log("info", `${date} 弹幕池为空, 历史弹幕已到尽头`);
         break;
       }
-      const r = await store.ingest(cid, list, Source.History, nowSec());
 
       let earliest = Infinity;
       for (const d of list) if (!isProtected(d) && d.ctime < earliest) earliest = d.ctime;

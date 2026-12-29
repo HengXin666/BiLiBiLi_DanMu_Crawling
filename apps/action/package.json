@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/main.js --external:node:sqlite --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "build": "node ../../packages/core/build-node.mjs src/main.ts dist/main.js",
     "demo": "tsx src/main.ts demo",
     "typecheck": "tsc -p tsconfig.json"
   },

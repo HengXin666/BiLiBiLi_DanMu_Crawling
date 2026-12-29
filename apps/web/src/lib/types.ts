@@ -1,5 +1,10 @@
 import type { HistoryState, MonitorState, Resolved, VideoItem } from "@bdc/core";
+import type { CreatorResult, CreatorScope } from "@bdc/core";
 export type { HistoryState, MonitorState, Resolved, VideoItem };
+
+export interface CreatorTaskView extends CreatorResult, CreatorScope {
+  checkedAt: number;
+}
 
 export interface TaskView {
   id: string;
@@ -24,6 +29,7 @@ export interface TaskView {
   maxCtime: number | null;
   running: "history" | "round" | null;
   queued: boolean;
+  creator?: CreatorTaskView | null;
   createdAt: number;
   updatedAt: number;
 }

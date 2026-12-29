@@ -11,6 +11,7 @@ export async function monitor() {
   if (!st || st.status !== "monitoring") return setOutput("has_results", "false");
   const db = openDb(join(STATE_DIR, "bdc.sqlite"));
   const store = new SqliteStore(db);
+  await store.migrateBundles();
   const cookie = await restoreLogin(st);
   if (!cookie) summary("> 没有可用的登录 (未设置 `BDC_STATE_KEY` 或已失效), 实时池只能拿到一小部分弹幕.");
   const client = makeClient(cookie);
@@ -71,6 +72,10 @@ export async function monitor() {
   st.message = deleted ? `本次抢救了 ${deleted} 条被删除的弹幕` : "实时监听中";
   saveState(st);
   // 有删除或距上次超过 6 小时才重新打包, 避免产生太多 artifact
-  setOutput("has_results", String((deleted > 0 || Date.now() - (st.lastResultAt ?? 0) > 6 * 3600_000) && pack(st, db)));
-  db.close();
+  try {
+    const shouldPack = deleted > 0 || Date.now() - (st.lastResultAt ?? 0) > 6 * 3600_000;
+    setOutput("has_results", String(shouldPack && (await pack(st, db))));
+  } finally {
+    db.close();
+  }
 }

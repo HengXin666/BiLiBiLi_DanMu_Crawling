@@ -1,8 +1,20 @@
 import type { Danmaku, Source } from "../types.ts";
+import type { CreatorPage, CreatorScope } from "../bili/creator.ts";
 
 export interface IngestResult {
   added: number;
   advanced: number;
+}
+
+export type BiliBatchLocation =
+  | { channel: "realtime"; segment: number }
+  | { channel: "history"; date: string }
+  | { channel: "bas"; url: string };
+
+export type BiliBatch = BiliBatchLocation & { bytes: Uint8Array; signal?: AbortSignal };
+
+export interface CreatorDanmakuStore extends DanmakuStore {
+  ingestCreator(scope: CreatorScope, page: CreatorPage, seenAt: number, signal?: AbortSignal): Promise<void>;
 }
 
 export interface MissingResult {
@@ -16,7 +28,13 @@ export interface MissingResult {
 
 /** 爬虫核心对存储的最小要求. 服务端用 SQLite 实现, 将来浏览器端可用 IndexedDB 实现. */
 export interface DanmakuStore {
-  ingest(cid: number, elems: Danmaku[], source: Source, seenAt: number): Promise<IngestResult> | IngestResult;
+  ingest(
+    cid: number,
+    elems: Danmaku[],
+    source: Source,
+    seenAt: number,
+    batch?: BiliBatch,
+  ): Promise<IngestResult> | IngestResult;
   /** 本地最新一条弹幕的 ctime (补充爬取的左边界) */
   latestCtime(cid: number): Promise<number | null> | number | null;
   /**
