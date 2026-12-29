@@ -5,10 +5,10 @@ import { defaultHistoryState, Source, type Danmaku } from "@bdc/core";
 import type { Engine } from "../engine/index.ts";
 
 /** 导入 1.x / 2.x Python 版的数据目录 (reqData/<任务>/<cid>_config.json + <cid>_dm_data.db) */
-export function importLegacy(
+export async function importLegacy(
   engine: Engine,
   root: string,
-): { tasks: number; danmaku: number; accounts: number; skipped: string[] } {
+): Promise<{ tasks: number; danmaku: number; accounts: number; skipped: string[] }> {
   const res = { tasks: 0, danmaku: 0, accounts: 0, skipped: [] as string[] };
   if (!existsSync(root)) throw new Error(`目录不存在: ${root}`);
   engine.setSetting("legacyDir", root);
@@ -81,12 +81,9 @@ export function importLegacy(
           }));
           ldb.close();
         }
-        for (let i = 0; i < rows.length; i += 5000)
-          res.danmaku += engine.store.ingest(
-            c.cid,
-            rows.slice(i, i + 5000),
-            Source.Import,
-            Math.floor(Date.now() / 1000),
+        for (let i = 0; i < rows.length; i += 500)
+          res.danmaku += (
+            await engine.store.ingest(c.cid, rows.slice(i, i + 500), Source.Import, Math.floor(Date.now() / 1000))
           ).added;
         items.push({
           cid: c.cid,

@@ -63,8 +63,8 @@ export async function runRealtimeRound(ctx: RoundContext): Promise<RoundResult &
   const known = new Set(ctx.knownSpecial ?? []);
   for (const url of special) {
     if (known.has(url)) continue;
-    const list = await client.special(url, ctx.signal);
-    const r = await store.ingest(cid, list, Source.Bas, at);
+    const { records: list, batch } = await client.special(url, ctx.signal);
+    const r = await store.ingest(cid, list, Source.Bas, at, batch);
     res.added += r.added;
     res.advanced += r.advanced;
   }
@@ -73,15 +73,15 @@ export async function runRealtimeRound(ctx: RoundContext): Promise<RoundResult &
     used = 0;
   for (let i = 1; i <= total; i++) {
     ctx.onSegment?.(i, byDuration ? total : Math.min(total, i + 1));
-    const list = await client.segment(cid, i, ctx.signal, ctx.aid);
+    const { records: list, batch } = await client.segment(cid, i, ctx.signal, ctx.aid);
     used = i;
     res.fetched += list.length;
     if (ctx.prevRoundAt) for (const d of list) if (d.ctime > ctx.prevRoundAt) res.fresh++;
+    const r = await store.ingest(cid, list, Source.Realtime, at, batch);
     if (!byDuration) {
       empty = list.length ? 0 : empty + 1;
       if (empty >= 2) break;
     }
-    const r = await store.ingest(cid, list, Source.Realtime, at);
     res.added += r.added;
     res.advanced += r.advanced;
     // 复查: 实时池的返回并不稳定, 有弹幕要被判定消失时, 再拉两次取并集, 仍然不在才算
@@ -93,17 +93,15 @@ export async function runRealtimeRound(ctx: RoundContext): Promise<RoundResult &
     ) {
       const seen = new Map(list.map((d) => [d.id, d]));
       for (let k = 0; k < 2; k++) {
-        const extra = await client.segment(cid, i, ctx.signal, ctx.aid);
+        const { records: extra, batch } = await client.segment(cid, i, ctx.signal, ctx.aid);
+        const r = await store.ingest(cid, extra, Source.Realtime, at, batch);
+        res.added += r.added;
+        res.advanced += r.advanced;
         res.fetched += extra.length;
         for (const d of extra) if (!seen.has(d.id)) seen.set(d.id, d);
         res.rechecks++;
       }
       merged = [...seen.values()];
-      if (merged.length > list.length) {
-        const r2 = await store.ingest(cid, merged, Source.Realtime, at);
-        res.added += r2.added;
-        res.advanced += r2.advanced;
-      }
     }
     const m = await store.realtimeReconcile(cid, (i - 1) * page, i * page, merged, at, ctx.prevRoundAt);
     res.deleted += m.deleted;

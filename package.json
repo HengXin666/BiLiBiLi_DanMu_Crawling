@@ -11,7 +11,7 @@
     "build": "pnpm --filter @bdc/web build && pnpm --filter @bdc/server build && pnpm --filter @bdc/action build",
     "build:pages": "pnpm --filter @bdc/web build:workflow",
     "start": "node apps/server/dist/server.js",
-    "test": "pnpm --filter @bdc/core test",
+    "test": "pnpm --filter @bdc/core --filter @bdc/web test",
     "typecheck": "pnpm -r typecheck",
     "format": "prettier --write \"packages/*/src/**/*.ts\" \"packages/*/test/**/*.ts\" \"apps/*/src/**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"packages/*/src/**/*.ts\" \"packages/*/test/**/*.ts\" \"apps/*/src/**/*.{ts,tsx}\""

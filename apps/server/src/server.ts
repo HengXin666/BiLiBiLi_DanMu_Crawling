@@ -16,6 +16,7 @@ const WEB = resolve(process.env.BDC_WEB_DIR ?? join(here, "../../web/dist"));
 
 const db = openDb(join(DATA, "bdc.sqlite"));
 const engine = new Engine(db);
+await engine.store.migrateBundles();
 const app = new Hono();
 app.route(
   "/api",

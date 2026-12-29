@@ -75,6 +75,7 @@ export function createTasks(
 
 export function deleteTasks(e: Engine, ids: string[], purgeData: boolean) {
   for (const id of ids) {
+    e.creatorRunning.get(id)?.abort();
     e.pauseHistory(id);
     e.setMonitor(id, false);
     const r = e.row(id);
@@ -84,10 +85,7 @@ export function deleteTasks(e: Engine, ids: string[], purgeData: boolean) {
     e.db.prepare("DELETE FROM rounds WHERE task_id=?").run(id);
     e.db.prepare("DELETE FROM logs WHERE task_id=?").run(id);
     const left = (e.db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE cid=?").get(r.cid) as any).n;
-    if (purgeData && left === 0) {
-      e.db.prepare("DELETE FROM danmaku WHERE cid=?").run(r.cid);
-      e.db.prepare("DELETE FROM cids WHERE cid=?").run(r.cid);
-    }
+    if (purgeData && left === 0) e.store.purge(r.cid);
     hub.emitEvent({ type: "task-removed", id });
   }
   e.db.exec("DELETE FROM groups WHERE id NOT IN (SELECT DISTINCT group_id FROM tasks WHERE group_id IS NOT NULL)");

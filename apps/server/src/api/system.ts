@@ -71,7 +71,7 @@ export function registerSystem(api: Hono, engine: Engine, opts: { token?: string
     const b = await c.req.json().catch(() => ({}));
     const dir = b.dir || opts.legacyDir;
     if (!dir) throw new BiliError("api", "请填写旧版数据目录 (reqData 所在目录)");
-    return c.json(importLegacy(engine, dir));
+    return c.json(await importLegacy(engine, dir));
   });
   api.get("/import/legacy", (c) => c.json({ defaultDir: opts.legacyDir ?? null }));
 }

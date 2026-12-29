@@ -47,6 +47,7 @@ import { HistoryTab } from "./HistoryTab.tsx";
 import { MonitorTab } from "./MonitorTab.tsx";
 import { LinkVideo } from "./LinkVideo.tsx";
 import { DanmakuBrowser } from "./DanmakuBrowser.tsx";
+import { CreatorChannel } from "./CreatorChannel.tsx";
 
 export default function TaskDetail({ id }: { id: string }) {
   const t = useStore((s) => s.tasks.get(id));
@@ -338,7 +339,8 @@ export default function TaskDetail({ id }: { id: string }) {
         <TabsContent value="monitor" className="mt-4">
           <MonitorTab an={an} t={t} />
         </TabsContent>
-        <TabsContent value="danmaku" className="mt-4">
+        <TabsContent value="danmaku" className="mt-4 space-y-4">
+          <CreatorChannel key={id} id={id} aid={t.aid} creator={t.creator} />
           <DanmakuBrowser id={id} />
         </TabsContent>
         <TabsContent value="logs" className="mt-4">

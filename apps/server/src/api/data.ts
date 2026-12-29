@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { stream } from "hono/streaming";
 import { xmlChunks, csvChunks, SOURCE_LABEL, type Danmaku } from "@bdc/core";
 import type { Engine } from "../engine/index.ts";
-import { DM_COLS, bigrams, type DmRow } from "../store/db.ts";
+import { DM_COLS, bigrams, exportPublicDanuni, type DmRow } from "../store/db.ts";
 
 export function registerData(api: Hono, engine: Engine) {
   const db = engine.db;
@@ -151,11 +151,19 @@ export function registerData(api: Hono, engine: Engine) {
       .get(t.cid);
     return c.json(r);
   });
-  api.get("/tasks/:id/export", (c) => {
+  api.get("/tasks/:id/export", async (c) => {
     const t = engine.task(c.req.param("id"));
     if (!t) return c.json({ ok: false, error: "任务不存在" }, 404);
     const q = c.req.query();
     const fmt = q.format ?? "xml";
+    const safe = (t.title || String(t.cid)).replace(/[\\/:*?"<>|]/g, "_").slice(0, 80);
+    if (fmt === "binpb") {
+      const bytes = await exportPublicDanuni(db, t.cid);
+      return c.body(new Uint8Array(bytes), 200, {
+        "Content-Type": "application/x-protobuf",
+        "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${safe}.${t.cid}.binpb`)}`,
+      });
+    }
     const includeWeight = q.weight === "1";
     // 筛选: deleted=include|exclude|only|system|user, evicted=include|exclude, advanced=1, from/to=unix 秒, minWeight, kw=空格分隔的屏蔽词
     const where = ["cid=?"];
@@ -188,7 +196,6 @@ export function registerData(api: Hono, engine: Engine) {
       const stmt = db.prepare(`SELECT ${DM_COLS} FROM danmaku WHERE ${where.join(" AND ")} ORDER BY progress`);
       for (const r of stmt.iterate(...args) as Iterable<DmRow>) yield r as unknown as Danmaku & DmRow;
     };
-    const safe = (t.title || String(t.cid)).replace(/[\\/:*?"<>|]/g, "_").slice(0, 80);
     const ext = fmt === "csv" ? "csv" : fmt === "json" ? "json" : "xml";
     c.header(
       "Content-Type",

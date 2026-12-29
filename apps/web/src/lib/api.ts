@@ -27,9 +27,11 @@ export async function api<T = any>(path: string, init: { method?: string; body?:
   return j as T;
 }
 
-export const exportUrl = (taskId: string, format: string, extra = "") => {
+export type ExportFormat = "xml" | "json" | "csv" | "binpb";
+
+export const exportUrl = (taskId: string, format: ExportFormat, extra = "") => {
   const t = localStorage.getItem(TOKEN_KEY);
-  return `/api/tasks/${taskId}/export?format=${format}${extra}${t ? `&token=${encodeURIComponent(t)}` : ""}`;
+  return `/api/tasks/${taskId}/export?format=${format}${format === "binpb" ? "" : extra}${t ? `&token=${encodeURIComponent(t)}` : ""}`;
 };
 
 export const eventsUrl = () => {

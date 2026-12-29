@@ -1,4 +1,4 @@
-import type { DanmakuStore, IngestResult, MissingResult } from "./store.ts";
+import type { BiliBatch, DanmakuStore, IngestResult, MissingResult } from "./store.ts";
 import { isAdvanced, isProtected, type Danmaku, type Source } from "../types.ts";
 
 interface Row extends Danmaku {
@@ -19,7 +19,7 @@ export class MemoryStore implements DanmakuStore {
     if (!m) this.rows.set(cid, (m = new Map()));
     return m;
   }
-  ingest(cid: number, elems: Danmaku[], source: Source, seenAt: number): IngestResult {
+  ingest(cid: number, elems: Danmaku[], source: Source, seenAt: number, _batch?: BiliBatch): IngestResult {
     const m = this.of(cid);
     let added = 0,
       advanced = 0;

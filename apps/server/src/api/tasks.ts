@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
 import { BiliError, KIND_LABEL } from "@bdc/core";
+import { mergeDanuniBundles } from "@bdc/core/danuni";
 import type { Engine } from "../engine/index.ts";
+import { checkCreator } from "../engine/creator.ts";
 
 export function registerTasks(api: Hono, engine: Engine, opts: { token?: string; legacyDir?: string }) {
   const db = engine.db;
@@ -95,6 +97,31 @@ export function registerTasks(api: Hono, engine: Engine, opts: { token?: string;
   api.get("/tasks/:id", (c) => {
     const t = engine.task(c.req.param("id"));
     return t ? c.json(t) : c.json({ ok: false, error: "任务不存在" }, 404);
+  });
+  api.post("/tasks/:id/creator", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.accountId !== "string" || !body.accountId.trim())
+      return c.json({ ok: false, error: "请选择账号" }, 400);
+    const result = await checkCreator(engine, c.req.param("id"), body.accountId, body.crawl === true, c.req.raw.signal);
+    if (result.status) return c.json({ ok: false, error: result.error }, result.status);
+    return c.json({ ok: true, creator: result.creator });
+  });
+  api.get("/tasks/:id/creator/export", async (c) => {
+    if (!opts.token || c.req.header("authorization") !== `Bearer ${opts.token}`)
+      return c.json({ ok: false, error: "创作中心导出需要配置 BDC_TOKEN 并使用 Bearer 凭证" }, 403);
+    const task = engine.row(c.req.param("id"));
+    if (!task) return c.json({ ok: false, error: "任务不存在" }, 404);
+    const accountId = c.req.query("accountId");
+    if (!task.aid || !accountId || !engine.loadAccounts().some((account) => account.id === accountId))
+      return c.json({ ok: false, error: "请选择账号并关联视频" }, 400);
+    const bundles = engine.store.creatorBundles({ cid: task.cid, aid: task.aid, accountId });
+    if (!bundles.length) return c.json({ ok: false, error: "没有此账号的创作中心数据" }, 404);
+    const result = bundles.length === 1 ? bundles[0] : await mergeDanuniBundles(bundles);
+    return c.body(new Uint8Array(result), 200, {
+      "Cache-Control": "private, no-store",
+      "Content-Type": "application/x-protobuf",
+      "Content-Disposition": `attachment; filename="creator.${task.cid}.binpb"`,
+    });
   });
   api.post("/tasks/:id/history/start", (c) => {
     const r = engine.startHistory(c.req.param("id"));

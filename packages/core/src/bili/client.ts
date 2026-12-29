@@ -1,7 +1,17 @@
 import { BiliError, classifyCode, toBiliError } from "./errors.ts";
-import { CookiePool, type Lease, type AuthMode } from "./pool.ts";
+import { cookieHeader, CookiePool, type Lease, type AuthMode } from "./pool.ts";
+import {
+  CREATOR_PAGE_SIZE,
+  creatorFailure,
+  creatorPage,
+  creatorPages,
+  parseCreatorJson,
+  type CreatorProbe,
+  type CreatorScope,
+} from "./creator.ts";
 import { decodeSegReply, decodeWebView, type WebViewReply } from "./proto.ts";
 import type { Danmaku } from "../types.ts";
+import type { BiliBatch } from "../data/store.ts";
 import { sleep } from "../time.ts";
 import { mixinKey, signWbi } from "./wbi.ts";
 
@@ -38,6 +48,11 @@ interface ReqOpts {
   account?: string;
   signal?: AbortSignal;
   retries?: number;
+}
+
+interface DanmakuResponse {
+  records: Danmaku[];
+  batch: BiliBatch;
 }
 
 export class BiliClient {
@@ -176,22 +191,22 @@ export class BiliClient {
   /* ---------------- 弹幕 ---------------- */
 
   /** 历史弹幕: date 当天 24:00 (北京时间) 时刻的弹幕池快照, 需要登录 */
-  async history(cid: number, date: string, signal?: AbortSignal): Promise<Danmaku[]> {
+  async history(cid: number, date: string, signal?: AbortSignal): Promise<DanmakuResponse> {
     const buf = await this.bin(`https://api.bilibili.com/x/v2/dm/web/history/seg.so?type=1&oid=${cid}&date=${date}`, {
       needLogin: true,
       signal,
     });
-    return decodeSegReply(buf);
+    return { records: decodeSegReply(buf), batch: { channel: "history", date, bytes: buf, signal } };
   }
 
   /** 实时弹幕池: 第 index 个 6 分钟分段 (从 1 开始) */
-  async segment(cid: number, index: number, signal?: AbortSignal, aid?: number): Promise<Danmaku[]> {
+  async segment(cid: number, index: number, signal?: AbortSignal, aid?: number): Promise<DanmakuResponse> {
     const pid = aid ? `&pid=${aid}` : "";
     const buf = await this.bin(
       `https://api.bilibili.com/x/v2/dm/web/seg.so?type=1&oid=${cid}${pid}&segment_index=${index}`,
       { signal },
     );
-    return decodeSegReply(buf);
+    return { records: decodeSegReply(buf), batch: { channel: "realtime", segment: index, bytes: buf, signal } };
   }
 
   async webView(cid: number, signal?: AbortSignal, aid?: number): Promise<WebViewReply> {
@@ -201,9 +216,65 @@ export class BiliClient {
   }
 
   /** BAS / 代码弹幕专包 (地址在 webView.specialDms, 是 bfs 静态文件) */
-  async special(url: string, signal?: AbortSignal): Promise<Danmaku[]> {
+  async special(url: string, signal?: AbortSignal): Promise<DanmakuResponse> {
     const u = url.startsWith("//") ? `https:${url}` : url.replace(/^http:/, "https:");
-    return decodeSegReply(await this.bin(u, { signal }));
+    const bytes = await this.bin(u, { signal });
+    return { records: decodeSegReply(bytes), batch: { channel: "bas", url: u, bytes, signal } };
+  }
+
+  async probeCreator(scope: CreatorScope, cookie: string, signal?: AbortSignal): Promise<CreatorProbe> {
+    const fixedCookie = cookieHeader(cookie);
+    if (!/(?:^|;\s*)SESSDATA=[^;\s]+/i.test(fixedCookie)) return { status: "unauthenticated" };
+    const fetchPage = async (page: number) => {
+      const params = new URLSearchParams({
+        oid: String(scope.cid),
+        type: "1",
+        keyword: "",
+        order: "ctime",
+        sort: "desc",
+        pn: String(page),
+        ps: String(CREATOR_PAGE_SIZE),
+        cp_filter: "false",
+      });
+      const url = `https://api.bilibili.com/x/v2/dm/search?${params}`;
+      const timeout = AbortSignal.timeout(this.opts.timeoutMs ?? 15000);
+      const response = await this.f(url, {
+        headers: {
+          "User-Agent": UA,
+          Origin: "https://member.bilibili.com",
+          Referer: "https://member.bilibili.com/",
+          Cookie: fixedCookie,
+        },
+        redirect: "error",
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      if (response.status === 412 || response.status === 429) throw new BiliError("rate", "创作中心请求受限");
+      if (response.status === 401) throw new BiliError("auth", "创作中心需要登录");
+      const text = await response.text();
+      let payload: { code?: unknown; data?: unknown } | null;
+      try {
+        payload = parseCreatorJson(text) as typeof payload;
+      } catch {
+        if (response.status === 403) throw new BiliError("forbidden", "创作中心拒绝访问");
+        throw new BiliError("api", "创作中心响应不是有效 JSON");
+      }
+      const rawCode = payload?.code;
+      const code = typeof rawCode === "string" && /^-?\d+$/.test(rawCode) ? Number(rawCode) : rawCode;
+      if (typeof code === "number" && Number.isInteger(code) && code !== 0)
+        throw classifyCode(code, "创作中心接口错误");
+      if (response.status === 403) throw new BiliError("forbidden", "创作中心拒绝访问");
+      if (!response.ok || code !== 0) throw new BiliError("api", "创作中心响应格式无效");
+      return creatorPage(payload?.data, page);
+    };
+    try {
+      const firstPage = await fetchPage(1);
+      return firstPage.records.length
+        ? { status: "authorized", firstPage, pages: () => creatorPages(firstPage, fetchPage) }
+        : { status: "unconfirmed", firstPage };
+    } catch (error) {
+      if (signal?.aborted) signal.throwIfAborted();
+      return { status: creatorFailure(error) };
+    }
   }
 
   /* ---------------- 账号 ---------------- */
